@@ -12,9 +12,8 @@ as i push updates for miyu, my main focus will be testing ui, though eventually 
 
 i will continue to commit changes to the os each time theres an update that replaces a function that C or ASM handled prior, etc.
 
----
 
-## project info
+### project info
 i will provide an .iso file for you to test. i currently advise against using miyu outside of a virtual machine. later on i'll add dedicated internet support and etc. so the user feels like there is a variety of content.
 
 miyu is intended to be a `x86_64` architecture. resolutions may be changed via settings. 
