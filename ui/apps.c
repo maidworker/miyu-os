@@ -667,8 +667,13 @@ static void settings_draw(Window *w, Rect c) {
     gfx_fill(c.x + 24, y + 26, c.w - 48, 1, T.sep);
     y += 38;
     label(c, y, "Color scheme");
-    ui_button(100, (Rect){cx, y, 130, 32}, "Breeze Light", !theme_dark);
-    ui_button(101, (Rect){cx + 138, y, 130, 32}, "Breeze Dark", theme_dark);
+    ui_button(100, (Rect){cx, y, 126, 32}, "Breeze Light", theme_style == 0);
+    ui_button(101, (Rect){cx + 132, y, 126, 32}, "Breeze Dark", theme_style == 1);
+    ui_button(102, (Rect){cx + 264, y, 126, 32}, "Hyprland", theme_style == 2);
+    y += 48;
+    label(c, y, "Surface material");
+    ui_button(104, (Rect){cx, y, 120, 32}, "Classic", !glass_surfaces);
+    ui_button(103, (Rect){cx + 128, y, 150, 32}, "Liquid Glass", glass_surfaces);
     y += 48;
     label(c, y, "Accent color");
     for (int i = 0; i < 6; ++i) {
@@ -722,6 +727,9 @@ static void settings_draw(Window *w, Rect c) {
 
 static void settings_widget(Window *w, int id) {
     (void)w;
+    if (id == 102) { theme_apply(2); return; }
+    if (id == 103) { glass_set(1); return; }
+    if (id == 104) { glass_set(0); return; }
 #ifdef FOS_FABRIC_RUNTIME
     int action = (int)fabric_app_settings_action(&panel_top, &panel_size, &clock_24h, &show_date, id);
     if (action == 1) theme_apply(0);

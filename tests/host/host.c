@@ -1,8 +1,9 @@
 #define _GNU_SOURCE
-#include "fos.h"
+#include "ui.h"
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 
 #define MAXMOD 128
@@ -35,11 +36,20 @@ static void load_dir(const char *root, const char *rel) {
         snprintf(sub, sizeof sub, "%s%s%s", rel, *rel ? "/" : "", names[i]);
         snprintf(full, sizeof full, "%s/%s", root, sub);
         struct stat st;
-        stat(full, &st);
+        if (stat(full, &st) != 0) continue;
         if (S_ISDIR(st.st_mode)) { load_dir(root, sub); continue; }
         FILE *f = fopen(full, "rb");
+        if (!f) continue;
         uint8_t *buf = malloc((size_t)st.st_size);
-        fread(buf, 1, (size_t)st.st_size, f);
+        if (!buf) {
+            fclose(f);
+            continue;
+        }
+        if (fread(buf, 1, (size_t)st.st_size, f) != (size_t)st.st_size) {
+            free(buf);
+            fclose(f);
+            continue;
+        }
         fclose(f);
         mods[mod_count++] = (FosModule){strdup(sub), buf, (size_t)st.st_size};
     }
@@ -129,7 +139,14 @@ typedef struct { const char *op; int a, b; const char *s; } Step;
 void fos_idle(void) {
     fake_ms += 16;
     fake_ticks += 2;
-    if (script_pos >= (int)(sizeof script / sizeof script[0])) { printf("script done\n"); exit(0); }
+    if (script_pos >= (int)(sizeof script / sizeof script[0])) {
+        if (theme_style != 2 || !glass_surfaces) {
+            fprintf(stderr, "settings style test failed: theme=%d glass=%d\n", theme_style, glass_surfaces);
+            exit(1);
+        }
+        printf("script done: Hyprland theme and Liquid Glass enabled\n");
+        exit(0);
+    }
     Step *s = &script[script_pos++];
     if (!strcmp(s->op, "move")) move_to(s->a, s->b);
     else if (!strcmp(s->op, "click")) click(s->a);

@@ -3,6 +3,8 @@
 Window wins[MAX_WINDOWS];
 Theme T;
 int theme_dark;
+int theme_style;
+int glass_surfaces;
 uint32_t accent = 0xff3daee9u;
 Font *f_ui, *f_bold, *f_mono;
 int mouse_x, mouse_y;
@@ -109,17 +111,29 @@ int ui_button(int id, Rect r, const char *label, int selected) {
 }
 
 void theme_apply(int dark) {
-    theme_dark = dark;
-    if (!dark) {
+    int previous_style = theme_style;
+    theme_style = dark;
+    theme_dark = dark != 0;
+    if (dark == 0) {
         T = (Theme){ rgb(239, 240, 241), rgb(252, 252, 252), rgb(49, 54, 59), rgb(112, 125, 138), rgb(222, 225, 228),
                      rgb(239, 240, 241), rgb(196, 201, 205), argb(238, 239, 240, 241), rgb(246, 247, 248),
                      rgb(255, 255, 255), rgb(255, 255, 255), argb(250, 247, 248, 249), rgb(27, 30, 32), rgb(222, 226, 228) };
+    } else if (dark == 2) {
+        if (previous_style != 2) accent = 0xff9b59b6u;
+        T = (Theme){ rgb(27, 29, 38), rgb(18, 20, 28), rgb(232, 234, 242), rgb(150, 155, 174), rgb(25, 27, 36),
+                     rgb(20, 22, 30), rgb(53, 56, 72), argb(238, 22, 24, 33), rgb(38, 40, 52),
+                     rgb(54, 57, 72), rgb(28, 30, 40), argb(250, 31, 33, 45), rgb(15, 17, 24), rgb(222, 226, 238) };
     } else {
         T = (Theme){ rgb(49, 54, 59), rgb(35, 38, 41), rgb(239, 240, 241), rgb(161, 169, 177), rgb(35, 38, 41),
                      rgb(49, 54, 59), rgb(77, 84, 90), argb(238, 35, 38, 41), rgb(59, 64, 69),
                      rgb(72, 78, 84), rgb(27, 30, 32), argb(250, 41, 44, 48), rgb(20, 22, 24), rgb(222, 226, 228) };
     }
     icon_count = 0;
+    ui_damage_all();
+}
+
+void glass_set(int enabled) {
+    glass_surfaces = enabled != 0;
     ui_damage_all();
 }
 
@@ -425,7 +439,7 @@ static Rect volume_rect(void) {
 
 static Rect toast_rect(void) {
     Rect wa = work_area();
-    return (Rect){sw - 360, wa.y + wa.h - 92, 348, 80};
+    return (Rect){sw - 364, wa.y + wa.h - 96, 348, 80};
 }
 
 static int weekday(int y, int m, int d) {
@@ -529,11 +543,25 @@ static void draw_window(int i) {
     gfx_shape(w->x, w->y, w->w, w->h, r, r, r, r, 0, 1, T.sep);
 }
 
+static void draw_floating_surface(Rect r, int radius) {
+    if (!glass_surfaces) {
+        gfx_round_border(r.x, r.y, r.w, r.h, radius, T.popup, T.sep);
+        return;
+    }
+    gfx_round_border(r.x, r.y, r.w, r.h, radius, with_alpha(T.popup, 208),
+                     argb(theme_dark ? 112 : 150, 255, 255, 255));
+    if (r.w > 2 && r.h > 2) {
+        gfx_shape(r.x + 1, r.y + 1, r.w - 2, 12, radius - 1, radius - 1, 0, 0,
+                  argb(theme_dark ? 22 : 32, 255, 255, 255), 0, 0);
+    }
+}
+
 static void draw_panel(void) {
     Rect p = panel_rect();
     ui_begin(OWNER_PANEL);
-    gfx_fill(p.x, p.y, p.w, p.h, T.panel);
-    gfx_fill(p.x, panel_top ? p.y + p.h - 1 : p.y, p.w, 1, T.sep);
+    gfx_fill(p.x, p.y, p.w, p.h, glass_surfaces ? with_alpha(T.panel, 216) : T.panel);
+    gfx_fill(p.x, panel_top ? p.y + p.h - 1 : p.y, p.w, 1,
+             glass_surfaces ? argb(145, 255, 255, 255) : T.sep);
     int pad = (p.h - 30) / 2;
     Rect lb = {6, p.y + pad - 1, p.h - 4, p.h - 2 * pad + 2};
     int hv = ui_widget(1, lb);
@@ -611,7 +639,7 @@ static void draw_launcher(void) {
     Rect r = launcher_rect();
     ui_begin(OWNER_LAUNCHER);
     gfx_shadow(r.x, r.y, r.w, r.h, 10, 26, 8, 110);
-    gfx_round_border(r.x, r.y, r.w, r.h, 10, T.popup, T.sep);
+    draw_floating_surface(r, 10);
     gfx_circle(r.x + 40, r.y + 38, 20, accent);
     text_center(f_bold, 20, (Rect){r.x + 20, r.y + 18, 40, 40}, "F", 0xffffffffu);
     gfx_text(f_bold, 18, r.x + 72, r.y + 20, "FOS Desktop", T.text);
@@ -661,7 +689,7 @@ static void draw_ctx(void) {
     Rect r = ctx_rect();
     ui_begin(OWNER_CTX);
     gfx_shadow(r.x, r.y, r.w, r.h, 8, 20, 6, 100);
-    gfx_round_border(r.x, r.y, r.w, r.h, 8, T.popup, T.sep);
+    draw_floating_surface(r, 8);
     int y = r.y + 8;
     for (int i = 0; i < CTX_ITEMS; ++i) {
         if (!ctx_labels[i]) {
@@ -684,7 +712,7 @@ static void draw_volume(void) {
     Rect r = volume_rect();
     ui_begin(OWNER_VOLUME);
     gfx_shadow(r.x, r.y, r.w, r.h, 10, 22, 6, 100);
-    gfx_round_border(r.x, r.y, r.w, r.h, 10, T.popup, T.sep);
+    draw_floating_surface(r, 10);
     gfx_text(f_bold, 14, r.x + 16, r.y + 12, "Volume", T.text);
     char pct[8];
     kfmt(pct, sizeof pct, "%d%%", volume_muted ? 0 : volume_level);
@@ -707,14 +735,17 @@ static void draw_toast(void) {
     ui_begin(OWNER_TOAST);
     ui_widget(1, r);
     gfx_shadow(r.x, r.y, r.w, r.h, 10, 22, 6, 110);
-    gfx_round_border(r.x, r.y, r.w, r.h, 10, T.popup, T.sep);
-    gfx_round(r.x + 1, r.y + 14, 3, r.h - 28, 1, accent);
+    draw_floating_surface(r, 10);
+    gfx_round(r.x + 1, r.y + 16, 3, r.h - 32, 1, accent);
     const Image *info = icon_get("sym-info", 32);
-    if (info) gfx_image(info, r.x + 16, r.y + 20);
-    gfx_text(f_bold, 14, r.x + 62, r.y + 14, toast_title, T.text);
+    if (info) gfx_image(info, r.x + 16, r.y + (r.h - 32) / 2);
     char body[96];
     font_fit(f_ui, 13, toast_body, r.w - 80, body, sizeof body);
-    gfx_text(f_ui, 13, r.x + 62, r.y + 40, body, T.dim);
+    int title_line = font_line(f_bold, 14), body_line = font_line(f_ui, 13);
+    int gap = 4, text_height = title_line + gap + body_line;
+    int text_y = r.y + (r.h - text_height) / 2;
+    gfx_text(f_bold, 14, r.x + 62, text_y, toast_title, T.text);
+    gfx_text(f_ui, 13, r.x + 62, text_y + title_line + gap, body, T.dim);
 }
 
 static Rect snap_rect(void) {
