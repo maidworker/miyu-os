@@ -14,6 +14,7 @@ uint64_t boot_ms;
 int wall_count, wall_index;
 
 typedef struct { int owner, id; Rect r; } Widget;
+_Static_assert(sizeof(Widget) == 24, "FOS Fabric ABI requires 24-byte widget records");
 typedef struct { char name[24]; int size; Image *img; } IconEntry;
 
 static int sw, sh;
@@ -41,7 +42,11 @@ static int resize_index = -1, resize_zone_bits, resize_ox, resize_oy, resize_ow,
 static int snap_mode;
 static uint64_t last_click_ms;
 static int last_click_owner, last_click_id, last_click_x, last_click_y;
+#ifdef FOS_FABRIC_RUNTIME
+static int old_buttons, mouse_state[4];
+#else
 static int old_buttons, mouse_index, mouse_packet[3];
+#endif
 static int e0_pending, caps_lock;
 static int last_minute = -1;
 static uint64_t last_rtc;
@@ -61,18 +66,32 @@ void ui_set_owner(int owner) { cur_owner = owner; }
 
 void ui_begin(int owner) {
     cur_owner = owner;
+#ifdef FOS_FABRIC_RUNTIME
+    fos_ui_begin(widgets, &widget_count, owner);
+#else
     int j = 0;
     for (int i = 0; i < widget_count; ++i)
         if (widgets[i].owner != owner) widgets[j++] = widgets[i];
     widget_count = j;
+#endif
 }
 
 int ui_widget(int id, Rect r) {
+#ifdef FOS_FABRIC_RUNTIME
+    return fos_ui_widget(widgets, &widget_count, cur_owner, id, &r, hover_owner, hover_id);
+#else
     if (widget_count < (int)(sizeof widgets / sizeof widgets[0])) widgets[widget_count++] = (Widget){cur_owner, id, r};
     return hover_owner == cur_owner && hover_id == id;
+#endif
 }
 
-int ui_hovered(int id) { return hover_owner == cur_owner && hover_id == id; }
+int ui_hovered(int id) {
+#ifdef FOS_FABRIC_RUNTIME
+    return fos_ui_hovered(cur_owner, id, hover_owner, hover_id);
+#else
+    return hover_owner == cur_owner && hover_id == id;
+#endif
+}
 
 static int text_y(Font *f, int px, Rect r) { return r.y + (r.h - font_line(f, px)) / 2; }
 
@@ -233,27 +252,39 @@ void panel_apply(void) {
 }
 
 int find_app(int app) {
+#ifdef FOS_FABRIC_RUNTIME
+    return fos_wm_find_app(wins, app);
+#else
     for (int i = 0; i < MAX_WINDOWS; ++i)
         if (wins[i].open && wins[i].app == app) return i;
     return -1;
+#endif
 }
 
 static void z_remove(int i) {
+#ifdef FOS_FABRIC_RUNTIME
+    fos_wm_z_remove(zorder, &zcount, i);
+#else
     for (int j = 0; j < zcount; ++j) {
         if (zorder[j] != i) continue;
         for (int k = j; k + 1 < zcount; ++k) zorder[k] = zorder[k + 1];
         --zcount;
         break;
     }
+#endif
 }
 
 static void raise_window(int i) {
     if (i < 0 || i >= MAX_WINDOWS || !wins[i].open) return;
     int was = active;
+#ifdef FOS_FABRIC_RUNTIME
+    fos_wm_raise(zorder, &zcount, &active, wins, i);
+#else
     z_remove(i);
     zorder[zcount++] = i;
     wins[i].minimized = 0;
     active = i;
+#endif
     ui_damage(rect_inflate(win_rect(&wins[i]), 40));
     if (was >= 0 && was != i) ui_damage(rect_inflate(win_rect(&wins[was]), 40));
     ui_damage(panel_rect());
@@ -261,11 +292,15 @@ static void raise_window(int i) {
 }
 
 static void deactivate_to_top(void) {
+#ifdef FOS_FABRIC_RUNTIME
+    fos_wm_deactivate_top(zorder, &zcount, &active, wins);
+#else
     active = -1;
     for (int j = zcount - 1; j >= 0; --j) {
         int i = zorder[j];
         if (wins[i].open && !wins[i].minimized) { active = i; break; }
     }
+#endif
     if (active >= 0) ui_damage(rect_inflate(win_rect(&wins[active]), 40));
     ui_damage(panel_rect());
 }
@@ -273,7 +308,11 @@ static void deactivate_to_top(void) {
 void close_window(int i) {
     if (i < 0 || i >= MAX_WINDOWS || !wins[i].open) return;
     ui_damage(rect_inflate(win_rect(&wins[i]), 40));
+#ifdef FOS_FABRIC_RUNTIME
+    fos_wm_close(&wins[i]);
+#else
     wins[i].open = 0;
+#endif
     ui_begin(OWNER_WIN0 + i);
     z_remove(i);
     if (active == i) deactivate_to_top();
@@ -283,7 +322,11 @@ void close_window(int i) {
 
 static void minimize_window(int i) {
     ui_damage(rect_inflate(win_rect(&wins[i]), 40));
+#ifdef FOS_FABRIC_RUNTIME
+    fos_wm_minimize(&wins[i]);
+#else
     wins[i].minimized = 1;
+#endif
     if (active == i) deactivate_to_top();
     ui_damage(panel_rect());
     hover_dirty = 1;
@@ -292,6 +335,10 @@ static void minimize_window(int i) {
 static void toggle_maximize(int i) {
     Window *w = &wins[i];
     ui_damage(rect_inflate(win_rect(w), 40));
+#ifdef FOS_FABRIC_RUNTIME
+    Rect wa = work_area();
+    fos_wm_toggle_maximize(w, &wa);
+#else
     if (!w->maximized) {
         w->rx = w->x; w->ry = w->y; w->rw = w->w; w->rh = w->h;
         Rect wa = work_area();
@@ -301,6 +348,7 @@ static void toggle_maximize(int i) {
         w->x = w->rx; w->y = w->ry; w->w = w->rw; w->h = w->rh;
         w->maximized = 0;
     }
+#endif
     ui_damage(rect_inflate(win_rect(w), 40));
     hover_dirty = 1;
 }
@@ -311,28 +359,39 @@ void open_app(int app) {
     ui_damage_all();
     int old = find_app(app);
     if (old >= 0) { raise_window(old); return; }
+    Rect wa = work_area();
+    const AppInfo *a = &apps[app];
+#ifdef FOS_FABRIC_RUNTIME
+    int slot = fos_wm_create_window(wins, &wa, app, a->def_w, a->def_h, fos_ms());
+#else
     int slot = -1, n = 0;
     for (int i = 0; i < MAX_WINDOWS; ++i) {
         if (!wins[i].open) { if (slot < 0) slot = i; } else ++n;
     }
+    if (slot >= 0) {
+        int w = a->def_w < wa.w - 40 ? a->def_w : wa.w - 40;
+        int h = a->def_h < wa.h - 40 ? a->def_h : wa.h - 40;
+        int x = wa.x + 90 + n * 34, y = wa.y + 40 + n * 30;
+        if (x + w > wa.x + wa.w - 12) x = wa.x + 20;
+        if (y + h > wa.y + wa.h - 12) y = wa.y + 12;
+        wins[slot] = (Window){ app, x, y, w, h, 1, 0, 0, 0, 0, 0, 0, fos_ms() };
+    }
+#endif
     if (slot < 0) return;
-    Rect wa = work_area();
-    const AppInfo *a = &apps[app];
-    int w = a->def_w < wa.w - 40 ? a->def_w : wa.w - 40;
-    int h = a->def_h < wa.h - 40 ? a->def_h : wa.h - 40;
-    int x = wa.x + 90 + n * 34, y = wa.y + 40 + n * 30;
-    if (x + w > wa.x + wa.w - 12) x = wa.x + 20;
-    if (y + h > wa.y + wa.h - 12) y = wa.y + 12;
-    wins[slot] = (Window){ app, x, y, w, h, 1, 0, 0, 0, 0, 0, 0, fos_ms() };
     raise_window(slot);
 }
 
 static void focus_next(void) {
+#ifdef FOS_FABRIC_RUNTIME
+    int next = fos_wm_focus_next(zorder, &zcount, wins);
+    if (next >= 0) raise_window(next);
+#else
     if (zcount < 2) return;
     for (int j = 0; j < zcount; ++j) {
         int i = zorder[j];
         if (wins[i].open) { raise_window(i); return; }
     }
+#endif
 }
 
 void toast(const char *title, const char *body) {
@@ -690,6 +749,9 @@ static void compose(Rect dmg) {
 }
 
 static int win_at(int x, int y) {
+#ifdef FOS_FABRIC_RUNTIME
+    return fos_wm_window_at(zorder, &zcount, wins, x, y);
+#else
     for (int j = zcount - 1; j >= 0; --j) {
         int i = zorder[j];
         Window *w = &wins[i];
@@ -699,6 +761,7 @@ static int win_at(int x, int y) {
         if (rect_hit(r, x, y)) return i;
     }
     return -1;
+#endif
 }
 
 static int container_at(int x, int y) {
@@ -714,10 +777,14 @@ static int container_at(int x, int y) {
 
 static int find_widget(int x, int y, Widget *out) {
     int owner = container_at(x, y);
+#ifdef FOS_FABRIC_RUNTIME
+    return fos_ui_find_widget(widgets, &widget_count, owner, x, y, out);
+#else
     for (int i = widget_count - 1; i >= 0; --i) {
         if (widgets[i].owner == owner && rect_hit(widgets[i].r, x, y)) { *out = widgets[i]; return 1; }
     }
     return 0;
+#endif
 }
 
 static void update_hover(void) {
@@ -843,6 +910,9 @@ static void owner_click(int owner, int id, int x, int y, int dbl) {
 }
 
 static int resize_zone(const Window *w, int x, int y) {
+#ifdef FOS_FABRIC_RUNTIME
+    return fos_wm_resize_zone(w, x, y);
+#else
     if (w->maximized) return 0;
     int z = 0;
     if (x < w->x + 6) z |= 1;
@@ -850,6 +920,7 @@ static int resize_zone(const Window *w, int x, int y) {
     if (y < w->y + 6) z |= 4;
     if (y >= w->y + w->h - 6) z |= 8;
     return z;
+#endif
 }
 
 static void mouse_press(int x, int y) {
@@ -961,11 +1032,16 @@ static void mouse_motion(int buttons) {
             drag_dy = mouse_y - w->y;
             drag_from_max = 0;
         } else {
+#ifdef FOS_FABRIC_RUNTIME
+            Rect wa = work_area();
+            fos_wm_drag(w, mouse_x, mouse_y, drag_dx, drag_dy, wa.y, wa.h);
+#else
             Rect wa = work_area();
             w->x = mouse_x - drag_dx;
             w->y = mouse_y - drag_dy;
             if (w->y < wa.y) w->y = wa.y;
             if (w->y > wa.y + wa.h - TITLE_H) w->y = wa.y + wa.h - TITLE_H;
+#endif
         }
         int prev = snap_mode;
         snap_mode = mouse_y <= 1 ? 1 : (mouse_x <= 1 ? 2 : (mouse_x >= sw - 2 ? 3 : 0));
@@ -977,12 +1053,16 @@ static void mouse_motion(int buttons) {
         const AppInfo *a = &apps[w->app];
         ui_damage(rect_inflate(win_rect(w), 40));
         int dx = mouse_x - resize_mx, dy = mouse_y - resize_my;
+#ifdef FOS_FABRIC_RUNTIME
+        fos_wm_resize(w, resize_ox, resize_oy, resize_ow, resize_oh, dx, dy, resize_zone_bits, a->min_w, a->min_h);
+#else
         int nx = resize_ox, ny = resize_oy, nw = resize_ow, nh = resize_oh;
         if (resize_zone_bits & 1) { nw = resize_ow - dx; if (nw < a->min_w) nw = a->min_w; nx = resize_ox + resize_ow - nw; }
         if (resize_zone_bits & 2) { nw = resize_ow + dx; if (nw < a->min_w) nw = a->min_w; }
         if (resize_zone_bits & 4) { nh = resize_oh - dy; if (nh < a->min_h) nh = a->min_h; ny = resize_oy + resize_oh - nh; }
         if (resize_zone_bits & 8) { nh = resize_oh + dy; if (nh < a->min_h) nh = a->min_h; }
         w->x = nx; w->y = ny; w->w = nw; w->h = nh;
+#endif
         ui_damage(rect_inflate(win_rect(w), 40));
     } else if (launcher_open == 0 && volume_open && (buttons & 1)) {
         Widget wd;
@@ -1016,6 +1096,13 @@ static void mouse_event(int x, int y, int buttons) {
 }
 
 static void poll_mouse(void) {
+#ifdef FOS_FABRIC_RUNTIME
+    int value, dx, dy, buttons;
+    while ((value = fos_mouse_read()) >= 0) {
+        if (fos_mouse_packet_step(mouse_state, (uint8_t)value, &dx, &dy, &buttons))
+            mouse_event(mouse_x + dx, mouse_y + dy, buttons);
+    }
+#else
     int value;
     while ((value = fos_mouse_read()) >= 0) {
         uint8_t v = (uint8_t)value;
@@ -1033,8 +1120,10 @@ static void poll_mouse(void) {
             mouse_event(mouse_x + mouse_packet[1], mouse_y - mouse_packet[2], mouse_packet[0] & 7);
         }
     }
+#endif
 }
 
+#ifndef FOS_FABRIC_RUNTIME
 static int scancode_to_key(uint8_t c) {
     static const char normal[58] = {0,27,'1','2','3','4','5','6','7','8','9','0','-','=','\b','\t','q','w','e','r','t','y','u','i','o','p','[',']','\n',0,'a','s','d','f','g','h','j','k','l',';','\'','`',0,'\\','z','x','c','v','b','n','m',',','.','/',0,'*',0,' '};
     static const char shifted[58] = {0,27,'!','@','#','$','%','^','&','*','(',')','_','+','\b','\t','Q','W','E','R','T','Y','U','I','O','P','{','}','\n',0,'A','S','D','F','G','H','J','K','L',':','"','~',0,'|','Z','X','C','V','B','N','M','<','>','?',0,'*',0,' '};
@@ -1044,6 +1133,7 @@ static int scancode_to_key(uint8_t c) {
     else if (caps_lock && key_shift && ch >= 'A' && ch <= 'Z') ch += 32;
     return ch;
 }
+#endif
 
 static void launcher_key(int key) {
     int list[APP_COUNT];
@@ -1103,7 +1193,11 @@ static void poll_keyboard(void) {
                 default: break;
             }
         } else {
+#ifdef FOS_FABRIC_RUNTIME
+            key = fos_scancode_to_key(code, key_shift, caps_lock);
+#else
             key = scancode_to_key(code);
+#endif
         }
         handle_key(key, ext ? code : (code == 0x5b ? 0 : code));
     }

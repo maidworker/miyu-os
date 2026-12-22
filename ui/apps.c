@@ -25,6 +25,9 @@ static const struct { const char *name; uint32_t color; } accents[6] = {
 };
 
 static void tprint(int col, const char *s) {
+#ifdef FOS_FABRIC_RUNTIME
+    fabric_app_terminal_print(tl, tl_col, &tl_n, &term_scroll, col, (void *)s);
+#else
     while (1) {
         int n = 0;
         while (s[n] && s[n] != '\n') ++n;
@@ -41,6 +44,7 @@ static void tprint(int col, const char *s) {
         s += n + 1;
     }
     term_scroll = 0;
+#endif
 }
 
 static void term_boot(void) {
@@ -63,12 +67,136 @@ static uint32_t term_color(int c) {
     }
 }
 
+#ifndef FOS_FABRIC_RUNTIME
 static int open_by_name(const char *n) {
     static const char *names[APP_COUNT] = {"terminal", "files", "monitor", "tasks", "settings", "about"};
     for (int i = 0; i < APP_COUNT; ++i) if (!strcmp(n, names[i])) { open_app(i); return 1; }
     return 0;
 }
 
+#endif
+
+#ifdef FOS_FABRIC_RUNTIME
+static void term_exec(char *cmd) {
+    char out[110];
+    int argument_offset = (int)fabric_app_term_split(cmd);
+    char *arg = cmd + argument_offset;
+    int operation = (int)fabric_app_term_command(cmd);
+    FosSysInfo si;
+    fos_sysinfo(&si);
+    if (!*cmd) return;
+    switch (operation) {
+        case 1:
+            tprint(0, "help clear echo uname info uptime date cpu mem ls theme accent");
+            tprint(0, "wallpaper open reboot poweroff panic");
+            tprint(2, "theme light|dark   accent blue|teal|green|orange|red|purple");
+            tprint(2, "open terminal|files|monitor|tasks|settings|about");
+            break;
+        case 2:
+            tl_n = 0;
+            break;
+        case 3:
+            tprint(0, arg);
+            break;
+        case 4:
+            kfmt(out, sizeof out, "FOS %s x86_64 Fabric", FOS_VERSION);
+            tprint(0, out);
+            break;
+        case 5: {
+            kfmt(out, sizeof out, "FOS %s on %s", FOS_VERSION, si.brand[0] ? si.brand : "unknown CPU");
+            tprint(1, out);
+            char mem[32];
+            fmt_kib(mem, sizeof mem, si.ram_kib);
+            kfmt(out, sizeof out, "Memory   %s usable", mem);
+            tprint(0, out);
+            kfmt(out, sizeof out, "Display  %dx%d %dbpp%s", si.fb_w, si.fb_h, si.fb_bpp, si.fb_wc ? " write-combining" : "");
+            tprint(0, out);
+            kfmt(out, sizeof out, "Assets   %d boot modules", fos_module_count());
+            tprint(0, out);
+            break;
+        }
+        case 6: {
+            uint64_t seconds = (fos_ms() - boot_ms) / 1000;
+            kfmt(out, sizeof out, "up %lu min %lu s", seconds / 60, seconds % 60);
+            tprint(0, out);
+            break;
+        }
+        case 7: {
+            FosTime time;
+            fos_rtc(&time);
+            kfmt(out, sizeof out, "%04d-%02d-%02d %02d:%02d:%02d", time.year, time.month, time.day, time.hour, time.minute, time.second);
+            tprint(0, out);
+            break;
+        }
+        case 8:
+            kfmt(out, sizeof out, "%s", si.brand[0] ? si.brand : "unknown");
+            tprint(0, out);
+            kfmt(out, sizeof out, "vendor %s, TSC %lu MHz", si.vendor, si.tsc_khz / 1000);
+            tprint(2, out);
+            kfmt(out, sizeof out, "features:%s%s%s%s%s%s%s%s", (si.features & CPU_SSE2) ? " sse2" : "", (si.features & CPU_SSE41) ? " sse4.1" : "",
+                 (si.features & CPU_SSE42) ? " sse4.2" : "", (si.features & CPU_AVX) ? " avx" : "", (si.features & CPU_AVX2) ? " avx2" : "",
+                 (si.features & CPU_NX) ? " nx" : "", (si.features & CPU_PAT) ? " pat" : "", (si.features & CPU_1GPAGES) ? " 1gb-pages" : "");
+            tprint(2, out);
+            break;
+        case 9: {
+            char a[32], b[32], c[32];
+            fmt_kib(a, sizeof a, si.ram_kib);
+            fmt_kib(b, sizeof b, si.ram_above_4g_kib);
+            fmt_kib(c, sizeof c, si.mapped_high_kib);
+            kfmt(out, sizeof out, "usable RAM %s, above 4 GiB %s, mapped %s", a, b, c);
+            tprint(0, out);
+            fmt_size(a, sizeof a, heap_used());
+            fmt_size(b, sizeof b, heap_size());
+            kfmt(out, sizeof out, "UI heap %s of %s, %d cached glyphs", a, b, font_glyph_cache_size());
+            tprint(0, out);
+            break;
+        }
+        case 10:
+            for (int i = 0; i < fos_module_count(); ++i) {
+                const FosModule *module = fos_module_at(i);
+                char size[24];
+                fmt_size(size, sizeof size, module->size);
+                kfmt(out, sizeof out, "%10s  %s", size, module->name);
+                tprint(0, out);
+            }
+            break;
+        case 11: {
+            int theme = (int)fabric_app_theme_value(arg);
+            if (theme >= 0) theme_apply(theme);
+            else tprint(3, "usage: theme light|dark");
+            break;
+        }
+        case 12: {
+            int accent_index = (int)fabric_app_accent_index(arg);
+            if (accent_index >= 0) accent_set(accents[accent_index].color);
+            else tprint(3, "usage: accent blue|teal|green|orange|red|purple");
+            break;
+        }
+        case 13:
+            if (wall_count) wallpaper_set((wall_index + 1) % wall_count);
+            break;
+        case 14: {
+            int app = (int)fabric_app_lookup(arg);
+            if (app >= 0) open_app(app);
+            else tprint(3, "unknown application");
+            break;
+        }
+        case 15:
+            fos_reboot();
+            break;
+        case 16:
+            fos_poweroff();
+            break;
+        case 17:
+            fos_crash();
+            break;
+        default:
+            kfmt(out, sizeof out, "%s: command not found", cmd);
+            tprint(3, out);
+            break;
+    }
+}
+#else
 static void term_exec(char *cmd) {
     char out[110];
     char *arg = cmd;
@@ -167,6 +295,8 @@ static void term_exec(char *cmd) {
     }
 }
 
+#endif
+
 static void term_draw(Window *w, Rect c) {
     (void)w;
     term_boot();
@@ -197,6 +327,30 @@ static void term_draw(Window *w, Rect c) {
 
 static void term_key(Window *w, int key) {
     (void)w;
+#ifdef FOS_FABRIC_RUNTIME
+    char command[96];
+    if (key == '\n' || (key_ctrl && (key == 'c' || key == 'C'))) memcpy(command, input, sizeof command);
+    int state[7] = {in_len, in_pos, hist_n, hist_i, term_scroll, key, key_ctrl};
+    int action = (int)fabric_app_terminal_key(input, hist, state, &tl_n);
+    in_len = state[0];
+    in_pos = state[1];
+    hist_n = state[2];
+    hist_i = state[3];
+    term_scroll = state[4];
+    if (action == 2) { tl_n = 0; return; }
+    if (action == 3) {
+        char line[110];
+        kfmt(line, sizeof line, "fos@fos:~$ %s^C", command);
+        tprint(0, line);
+        return;
+    }
+    if (action == 1) {
+        char line[110];
+        kfmt(line, sizeof line, "fos@fos:~$ %s", command);
+        tprint(0, line);
+        term_exec(command);
+    }
+#else
     if (key_ctrl && (key == 'l' || key == 'L')) { tl_n = 0; return; }
     if (key_ctrl && (key == 'c' || key == 'C')) {
         char line[110];
@@ -253,6 +407,8 @@ static void term_key(Window *w, int key) {
         ++in_len;
     }
     if (key != KEY_PGUP && key != KEY_PGDN) term_scroll = 0;
+
+#endif
 }
 
 static int ends_with(const char *s, const char *suffix) {
@@ -355,14 +511,22 @@ static void files_draw(Window *w, Rect c) {
 
 static void files_widget(Window *w, int id) {
     (void)w;
+#ifdef FOS_FABRIC_RUNTIME
+    fabric_app_files_widget(&files_sel, id);
+#else
     if (id >= 200) files_sel = id - 200;
+#endif
 }
 
 static void files_key(Window *w, int key) {
     (void)w;
+#ifdef FOS_FABRIC_RUNTIME
+    fabric_app_files_key(&files_sel, key, fos_module_count());
+#else
     int n = fos_module_count();
     if (key == KEY_UP && files_sel > 0) --files_sel;
     if (key == KEY_DOWN && files_sel + 1 < n) ++files_sel;
+#endif
 }
 
 static void card(Rect r, const char *title) {
@@ -558,6 +722,15 @@ static void settings_draw(Window *w, Rect c) {
 
 static void settings_widget(Window *w, int id) {
     (void)w;
+#ifdef FOS_FABRIC_RUNTIME
+    int action = (int)fabric_app_settings_action(&panel_top, &panel_size, &clock_24h, &show_date, id);
+    if (action == 1) theme_apply(0);
+    else if (action == 2) theme_apply(1);
+    else if (action >= 100 && action < 106) accent_set(accents[action - 100].color);
+    else if (action >= 200 && action < 204) wallpaper_set(action - 200);
+    else if (action == 3) panel_apply();
+    else if (action == 4) ui_damage_all();
+#else
     if (id == 100) theme_apply(0);
     else if (id == 101) theme_apply(1);
     else if (id >= 110 && id < 116) accent_set(accents[id - 110].color);
@@ -566,14 +739,19 @@ static void settings_widget(Window *w, int id) {
     else if (id >= 140 && id <= 142) { panel_size = id - 140; panel_apply(); }
     else if (id == 150 || id == 151) { clock_24h = id == 150; ui_damage_all(); }
     else if (id == 160 || id == 161) { show_date = id == 160; ui_damage_all(); }
+#endif
 }
 
 static void settings_key(Window *w, int key) {
     (void)w;
+#ifdef FOS_FABRIC_RUNTIME
+    fabric_app_settings_key(&settings_scroll, key);
+#else
     if (key == KEY_DOWN || key == KEY_PGDN) settings_scroll += 40;
     if (key == KEY_UP || key == KEY_PGUP) settings_scroll -= 40;
     if (settings_scroll < 0) settings_scroll = 0;
     if (settings_scroll > 260) settings_scroll = 260;
+#endif
 }
 
 static void about_draw(Window *w, Rect c) {

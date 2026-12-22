@@ -68,6 +68,7 @@ int kfmt(char *buf, size_t cap, const char *fmt, ...) {
     return (int)pos;
 }
 
+#ifndef FOS_FABRIC_RUNTIME
 void fmt_kib(char *buf, size_t cap, uint64_t kib) {
     if (kib >= 1024ull * 1024ull) {
         uint64_t tenths = kib * 10ull / (1024ull * 1024ull);
@@ -85,3 +86,5 @@ void fmt_size(char *buf, size_t cap, uint64_t bytes) {
     else if (bytes >= 1024) kfmt(buf, cap, "%lu KiB", (bytes + 512) / 1024);
     else kfmt(buf, cap, "%lu B", bytes);
 }
+
+#endif

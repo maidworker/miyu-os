@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1-dev
+- Add a native x86-64 pointer ABI for exported freestanding Fabric functions using `raw::Block` parameters and pointer results; remove pointer-to-`double` conversions from the FOS runtime adapters.
+- Move the FOS memory, string, formatting, window-geometry and input exports onto native pointer parameters.
+- Add a freestanding compiler regression test for exported pointer parameters and results.
+- Add a reproducible FOS C/Fabric source ownership counter and record the current 29/71 baseline.
+
 ## 0.6.0-dev
 - Replace the hardcoded font and cursor C headers with runtime-loaded assets: GRUB modules for TrueType fonts, PNG icons, cursor and wallpapers, decoded by an in-tree PNG decoder and `stb_truetype`.
 - Rewrite the desktop: back buffer with dirty rectangles, antialiased rounded shapes and shadows, Breeze light and dark themes with accent choice, panel, launcher with search, desktop icons, context menu, snapping, eight-way resize, Alt+Tab, toasts.
@@ -21,3 +27,16 @@
 ## 0.4.1-dev baseline
 - GRUB bootable ISO and 800x600x32 framebuffer mode.
 - Software framebuffer compositor and kernel desktop/window manager foundation.
+
+## Fabric runtime migration update — 2026-12-21
+
+- Moved desktop window-stack mutation, focus selection, hit testing, window creation, close/minimize/maximize state transitions and placement into Fabric.
+- Moved widget registration, owner-scoped registry compaction, hover matching and reverse-order widget hit testing into Fabric.
+- Added explicit Fabric ABI records for the 56-byte desktop window and 24-byte widget record; added C compile-time layout assertions.
+- Included the FOS ABI module in the freestanding runtime bundle and added a build-profile-aware Fabric/C ownership report.
+- Verified all 17 FOS C translation units with Clang freestanding syntax checks in the Fabric-runtime profile and checked the legacy desktop fallback.
+- Fabric compiler compilation, mixed-language linking and QEMU boot remain pending on the Windows toolchain.
+
+- Move terminal output buffering, command editing/history, command tokenization/classification, app lookup, Files selection and Settings action routing into the Fabric FOS runtime.
+- Include `apps.f` in the generated runtime bundle and compiler regression test.
+- Raise measured active-profile Fabric ownership from 32.9% to 36.5%; 75/25 remains an outstanding target.

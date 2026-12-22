@@ -1,0 +1,34 @@
+FOS implementation source baseline (fabric-runtime build profile)
+C files: 17 | implementation lines: 3603
+Fabric files: 8 | implementation lines: 2075
+Fabric share: 36.5% | C share: 63.5%
+Approximate C lines that must move to Fabric to reach 75/25: 2184
+
+C source breakdown:
+  arch/x86_64/cpu.c: 180
+  arch/x86_64/interrupts.c: 180
+  arch/x86_64/paging.c: 125
+  arch/x86_64/panic.c: 80
+  arch/x86_64/platform.c: 152
+  boot/boot.c: 177
+  boot/fabric_libc.c: 14
+  boot/fabric_ui.c: 94
+  boot/fallback_font.c: 99
+  gfx/font.c: 158
+  gfx/gfx.c: 258
+  gfx/heap.c: 59
+  gfx/png.c: 330
+  payload/entry.c: 23
+  ui/apps.c: 547
+  ui/desktop.c: 1060
+  ui/format.c: 67
+
+Fabric source breakdown:
+  packages/fos/src/fmt.f: 98
+  packages/fos/src/input.f: 100
+  packages/fos/src/lib.f: 161
+  packages/fos/src/mem.f: 42
+  packages/fos/src/str.f: 40
+  packages/fos/src/wm.f: 267
+  packages/fos/src/apps.f: 284
+  kernel.f: 1083

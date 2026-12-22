@@ -1,7 +1,8 @@
 
 param(
     [string]$FabricExe = $env:FABRIC_EXE,
-    [string]$FabricRoot = $env:FABRIC_ROOT
+    [string]$FabricRoot = $env:FABRIC_ROOT,
+    [switch]$FabricRuntime
 )
 
 $ErrorActionPreference = "Stop"
@@ -20,7 +21,7 @@ try {
         $parent = Split-Path $PSScriptRoot -Parent
         $sourceCandidates = @(
             (Join-Path $parent "Fabric"),
-            (Join-Path $parent "Fabric-ink-brew-eng-react (16)\Fabric")
+            (Join-Path $parent "Fabric-ink-brew-eng-react (17)\Fabric")
         )
 
         $FabricRoot = $sourceCandidates |
@@ -54,7 +55,7 @@ try {
         $parent = Split-Path $PSScriptRoot -Parent
         $candidates = @(
             (Join-Path $parent "Fabric\target\release\fabric.exe"),
-            (Join-Path $parent "Fabric-ink-brew-eng-react (16)\Fabric\target\release\fabric.exe")
+            (Join-Path $parent "Fabric-ink-brew-eng-react (17)\Fabric\target\release\fabric.exe")
         )
 
         $FabricExe = $candidates |
@@ -109,8 +110,19 @@ try {
 
     $env:ELF_LD = $linker.Source
 
-    Write-Host "Compiling the kernel glue and the desktop payload..."
-    & $python.Source tools\build.py
+    if ($FabricRuntime) {
+        if (-not $FabricRoot) {
+            $FabricRoot = Split-Path (Split-Path (Split-Path $FabricExe -Parent) -Parent) -Parent
+        }
+        $env:FABRIC_EXE = $FabricExe
+        $env:FABRIC_ROOT = (Resolve-Path $FabricRoot).Path
+        Write-Host "Compiling the Fabric FOS runtime and desktop/window-manager services..."
+        & $python.Source tools\build.py --fabric-runtime
+    }
+    else {
+        Write-Host "Compiling the kernel glue and the desktop payload..."
+        & $python.Source tools\build.py
+    }
 
     if ($LASTEXITCODE -ne 0) {
         throw "Kernel and payload compilation failed."
@@ -118,7 +130,14 @@ try {
 
     Write-Host "Building FOS with Fabric..."
 
-    $objects = "boot", "libc", "fallback_font", "format", "cpu", "platform", "panic", "paging", "interrupts", "interrupt-stubs", "start"
+    if ($FabricRuntime) {
+        $objects = "boot", "fabric_libc", "fallback_font", "format", "cpu", "platform", "panic", "paging", "interrupts", "interrupt-stubs", "start"
+        $kernelSource = "build/kernel_fabric.f"
+    }
+    else {
+        $objects = "boot", "libc", "fallback_font", "format", "cpu", "platform", "panic", "paging", "interrupts", "interrupt-stubs", "start"
+        $kernelSource = "kernel.f"
+    }
     $asmArgs = @()
 
     foreach ($object in $objects) {
@@ -126,7 +145,7 @@ try {
         $asmArgs += "build/obj/$object.o"
     }
 
-    & $FabricExe build --freestanding kernel.f --boot multiboot @asmArgs -o build/fos.elf
+    & $FabricExe build --freestanding $kernelSource --boot multiboot @asmArgs -o build/fos.elf
 
     if ($LASTEXITCODE -ne 0) {
         throw "FOS kernel build failed with exit code $LASTEXITCODE"
