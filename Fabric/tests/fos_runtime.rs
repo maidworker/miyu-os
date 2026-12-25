@@ -11,6 +11,7 @@ fn fos_runtime_bundle_matches_its_modules_and_compiles_freestanding() {
         "mem.f",
         "str.f",
         "fmt.f",
+        "net.f",
         "wm.f",
         "input.f",
         "apps.f",

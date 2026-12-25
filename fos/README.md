@@ -59,8 +59,6 @@ Windows:
 
 `run.ps1` builds the compiler, then a BIOS ISO with the GRUB for Windows install. It needs `python` on PATH.
 
-The screen stays black after GRUB until you press a key: `kernel.f` waits on its framebuffer diagnostics, which are written to VGA text memory.
-
 To regenerate `assets/runtime` from sources: `python3 tools/prepare_assets.py` (needs `fonttools`, Pillow and `rsvg-convert` or Inkscape). The generated files are checked in, so a normal build does not need this.
 
 ## Status and limits
@@ -69,5 +67,5 @@ To regenerate `assets/runtime` from sources: `python3 tools/prepare_assets.py` (
 - **Source ownership.** `python3 tools/count_sources.py --fabric-root ../Fabric` reports 84.6% Fabric, 15.4% C. The C that remains is boot, CPU, paging, interrupts, the platform and panic code, the heap, the TrueType wrapper and `kfmt`. There is no second, all-C build of the desktop any more.
 - **Speed.** Under QEMU without hardware acceleration a redraw averages about 76 ms, against 35 ms for the C renderer. Fabric numbers are all f64, and emulated floating point is slow.
 - Applications still run in kernel privilege. There is no userspace or scheduler.
-- Networking includes PCI Ethernet discovery and loopback status through the kernel API; packet routing and sockets are still being completed.
+- Fabric includes PCI discovery and a polling virtio-net legacy transport for raw Ethernet frame send/receive. It does not yet implement ARP, IPv4, UDP, TCP, DNS, or socket services; configure QEMU with a legacy/transitional virtio-net device for this driver.
 - The Terminal exposes a basic `sudo` privilege session, a `brew` package catalog, and a preinstalled Firefox package marker. A complete browser binary and browser UI are not yet shipped.

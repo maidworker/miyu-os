@@ -406,23 +406,15 @@ def app::argument_is($arg $[number], $text $[raw::Block]) -> $[bool] :: {
 }
 
 def app::cmd_network() :: {
-    $network = mem::new(64)
-    os::network($network)
+    $online = net::init()
     app::begin()
     txt::add(raw::static(->text:"network: "))
-    if mem::u32($network + 48) !~ 0 :: {
-        txt::str($network)
+    if $online :: {
+        txt::add(raw::static(->text:"virtio-net online; raw Ethernet ready"))
     } else :: {
-        txt::add(raw::static(->text:"loopback"))
-    }
-    txt::add(raw::static(->text:"; "))
-    if mem::u32($network + 52) !~ 0 :: {
-        txt::add(raw::static(->text:"online"))
-    } else :: {
-        txt::add(raw::static(->text:"offline"))
+        txt::add(raw::static(->text:"no compatible virtio-net device or queue initialization failed"))
     }
     app::say(1)
-    heap::free($network)
 }
 
 @unsafe

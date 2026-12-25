@@ -20,15 +20,6 @@ typedef struct { int x, y, w, h; } Rect;
 typedef struct Font Font;
 typedef struct { const char *name; const uint8_t *data; size_t size; } FosModule;
 typedef struct { int hour, minute, second, day, month, year; } FosTime;
-typedef struct {
-    char model[32];
-    uint8_t mac[6];
-    uint8_t reserved[2];
-    uint32_t vendor;
-    uint32_t device;
-    uint32_t nic_count;
-    uint32_t ready;
-} FosNetInfo;
 
 enum {
     CPU_SSE2 = 1, CPU_SSE41 = 2, CPU_SSE42 = 4, CPU_AVX = 8, CPU_AVX2 = 16,
@@ -66,7 +57,6 @@ typedef struct {
     void (*display_blit)(const uint32_t *, int, int, int, int, int);
     void *heap_base;
     uint64_t heap_size;
-    void (*network_status)(FosNetInfo *);
 } FosApi;
 
 typedef struct {
@@ -96,7 +86,6 @@ const FosModule *fos_module_find(const char *name);
 void fos_sysinfo(FosSysInfo *s);
 void fos_display_size(int *w, int *h);
 void fos_display_blit(const uint32_t *src, int stride, int x, int y, int w, int h);
-void fos_network_status(FosNetInfo *status);
 
 Font *font_load(const uint8_t *data, size_t size);
 int font_ascent(Font *f, int px);
