@@ -105,6 +105,10 @@ def os::blit($source $[number], $stride $[number], $x $[number], $y $[number], $
     call::blit(mem::u64($g_api + 120), $source, $stride, $x, $y, $w, $h)
 }
 
+def os::network($dest $[number]) :: {
+    call::fill(mem::u64($g_api + 144), $dest)
+}
+
 @panic_handler
 def os::panic($code $[number], $function $[number], $counter $[number]) :: {
     if $g_api !~ 0 :: {

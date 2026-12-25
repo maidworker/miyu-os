@@ -85,6 +85,32 @@ pub struct Raw {
     arenas: Vec<Option<Arena>>,
 }
 
+#[derive(Default)]
+pub struct BlockPool {
+    free: Vec<Vec<u8>>,
+}
+
+impl BlockPool {
+    pub fn acquire(&mut self, size: usize) -> Vec<u8> {
+        if let Some(mut block) = self.free.pop() {
+            block.clear();
+            block.resize(size, 0);
+            block
+        } else {
+            vec![0u8; size]
+        }
+    }
+
+    pub fn release(&mut self, mut block: Vec<u8>) {
+        block.clear();
+        self.free.push(block);
+    }
+
+    pub fn available(&self) -> usize {
+        self.free.len()
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Width {
     Int { bytes: usize, signed: bool },

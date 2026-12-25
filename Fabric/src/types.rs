@@ -193,16 +193,26 @@ pub enum VKind {
     F32x4,
     I32x4,
     F32x8,
+    U8x16,
+    U16x8,
 }
 
 impl VKind {
-    pub const ALL: [VKind; 3] = [VKind::F32x4, VKind::I32x4, VKind::F32x8];
+    pub const ALL: [VKind; 5] = [
+        VKind::F32x4,
+        VKind::I32x4,
+        VKind::F32x8,
+        VKind::U8x16,
+        VKind::U16x8,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             VKind::F32x4 => "f32x4",
             VKind::I32x4 => "i32x4",
             VKind::F32x8 => "f32x8",
+            VKind::U8x16 => "u8x16",
+            VKind::U16x8 => "u16x8",
         }
     }
 
@@ -210,6 +220,8 @@ impl VKind {
         match self {
             VKind::F32x4 | VKind::I32x4 => 4,
             VKind::F32x8 => 8,
+            VKind::U8x16 => 16,
+            VKind::U16x8 => 8,
         }
     }
 
@@ -277,6 +289,8 @@ impl Ty {
             Ty::Vec(VKind::F32x4) => 100,
             Ty::Vec(VKind::I32x4) => 101,
             Ty::Vec(VKind::F32x8) => 102,
+            Ty::Vec(VKind::U8x16) => 105,
+            Ty::Vec(VKind::U16x8) => 106,
             Ty::User(_) => 103,
             Ty::Func => 104,
         }
@@ -297,6 +311,8 @@ impl Ty {
             100 => Ty::Vec(VKind::F32x4),
             101 => Ty::Vec(VKind::I32x4),
             102 => Ty::Vec(VKind::F32x8),
+            105 => Ty::Vec(VKind::U8x16),
+            106 => Ty::Vec(VKind::U16x8),
             104 => Ty::Func,
             10..=99 => return HKind::from_index(tag - 10).map(Ty::Handle),
             _ => return None,

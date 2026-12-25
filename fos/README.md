@@ -68,4 +68,6 @@ To regenerate `assets/runtime` from sources: `python3 tools/prepare_assets.py` (
 - **Resolution.** The Fabric multiboot header asks for 800x600x32 and GRUB honours the header over `gfxpayload`. The desktop adapts to any size the bootloader returns (verified at 1280x720 with the test kernel), so a larger default needs the header changed inside the Fabric compiler.
 - **Source ownership.** `python3 tools/count_sources.py --fabric-root ../Fabric` reports 84.6% Fabric, 15.4% C. The C that remains is boot, CPU, paging, interrupts, the platform and panic code, the heap, the TrueType wrapper and `kfmt`. There is no second, all-C build of the desktop any more.
 - **Speed.** Under QEMU without hardware acceleration a redraw averages about 76 ms, against 35 ms for the C renderer. Fabric numbers are all f64, and emulated floating point is slow.
-- Applications still run in kernel privilege. There is no userspace, scheduler, filesystem, network stack or audio. See `docs/ROADMAP.md`.
+- Applications still run in kernel privilege. There is no userspace or scheduler.
+- Networking includes PCI Ethernet discovery and loopback status through the kernel API; packet routing and sockets are still being completed.
+- The Terminal exposes a basic `sudo` privilege session, a `brew` package catalog, and a preinstalled Firefox package marker. A complete browser binary and browser UI are not yet shipped.

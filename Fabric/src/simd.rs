@@ -8,6 +8,8 @@ pub enum Lanes {
     F32x4([f32; 4]),
     I32x4([i32; 4]),
     F32x8([f32; 8]),
+    U8x16([u8; 16]),
+    U16x8([u16; 8]),
 }
 
 type R = Result<Value, String>;
@@ -46,6 +48,8 @@ impl Lanes {
             Lanes::F32x4(_) => VKind::F32x4,
             Lanes::I32x4(_) => VKind::I32x4,
             Lanes::F32x8(_) => VKind::F32x8,
+            Lanes::U8x16(_) => VKind::U8x16,
+            Lanes::U16x8(_) => VKind::U16x8,
         }
     }
 
@@ -62,6 +66,8 @@ impl Lanes {
             Lanes::F32x4(l) => f64::from(l[index]),
             Lanes::I32x4(l) => f64::from(l[index]),
             Lanes::F32x8(l) => f64::from(l[index]),
+            Lanes::U8x16(l) => f64::from(l[index]),
+            Lanes::U16x8(l) => f64::from(l[index]),
         }
     }
 
@@ -70,6 +76,8 @@ impl Lanes {
             Lanes::F32x4(l) => l.iter().map(|v| shown(*v)).collect(),
             Lanes::I32x4(l) => l.iter().map(i32::to_string).collect(),
             Lanes::F32x8(l) => l.iter().map(|v| shown(*v)).collect(),
+            Lanes::U8x16(l) => l.iter().map(|v| v.to_string()).collect(),
+            Lanes::U16x8(l) => l.iter().map(|v| v.to_string()).collect(),
         };
         format!("{}({})", self.kind().name(), items.join(", "))
     }
@@ -79,6 +87,8 @@ impl Lanes {
             Lanes::F32x4(l) => Lanes::F32x4(l.map(|v| -v)),
             Lanes::I32x4(l) => Lanes::I32x4(l.map(i32::wrapping_neg)),
             Lanes::F32x8(l) => Lanes::F32x8(l.map(|v| -v)),
+            Lanes::U8x16(l) => Lanes::U8x16(l.map(|v| v.wrapping_neg())),
+            Lanes::U16x8(l) => Lanes::U16x8(l.map(|v| v.wrapping_neg())),
         }
     }
 
@@ -91,6 +101,8 @@ impl Lanes {
             Lanes::F32x4(l) => l.iter().flat_map(|v| v.to_le_bytes()).collect(),
             Lanes::I32x4(l) => l.iter().flat_map(|v| v.to_le_bytes()).collect(),
             Lanes::F32x8(l) => l.iter().flat_map(|v| v.to_le_bytes()).collect(),
+            Lanes::U8x16(l) => l.to_vec(),
+            Lanes::U16x8(l) => l.iter().flat_map(|v| v.to_le_bytes()).collect(),
         }
     }
 
@@ -100,6 +112,8 @@ impl Lanes {
             VKind::F32x4 => Lanes::F32x4(std::array::from_fn(|i| f32::from_le_bytes(word(i)))),
             VKind::I32x4 => Lanes::I32x4(std::array::from_fn(|i| i32::from_le_bytes(word(i)))),
             VKind::F32x8 => Lanes::F32x8(std::array::from_fn(|i| f32::from_le_bytes(word(i)))),
+            VKind::U8x16 => Lanes::U8x16(std::array::from_fn(|i| bytes[i])),
+            VKind::U16x8 => Lanes::U16x8(std::array::from_fn(|i| u16::from_le_bytes([bytes[i * 2], bytes[i * 2 + 1]]))),
         }
     }
 }
@@ -116,6 +130,8 @@ pub fn splat(kind: VKind, value: f64) -> Result<Lanes, String> {
         VKind::F32x4 => Lanes::F32x4([value as f32; 4]),
         VKind::I32x4 => Lanes::I32x4([whole_i32(value)?; 4]),
         VKind::F32x8 => Lanes::F32x8([value as f32; 8]),
+        VKind::U8x16 => Lanes::U8x16([value.clamp(0.0, 255.0) as u8; 16]),
+        VKind::U16x8 => Lanes::U16x8([value.clamp(0.0, 65535.0) as u16; 8]),
     })
 }
 
@@ -139,6 +155,18 @@ pub fn binary(op: BinOp, a: &Lanes, b: &Lanes) -> Result<Lanes, String> {
                 _ => x[i].wrapping_mul(y[i]),
             }))
         }
+        (Lanes::U8x16(x), Lanes::U8x16(y)) => Lanes::U8x16(std::array::from_fn(|i| match op {
+            BinOp::Add => x[i].wrapping_add(y[i]),
+            BinOp::Sub => x[i].wrapping_sub(y[i]),
+            BinOp::Mul => x[i].wrapping_mul(y[i]),
+            _ => x[i],
+        })),
+        (Lanes::U16x8(x), Lanes::U16x8(y)) => Lanes::U16x8(std::array::from_fn(|i| match op {
+            BinOp::Add => x[i].wrapping_add(y[i]),
+            BinOp::Sub => x[i].wrapping_sub(y[i]),
+            BinOp::Mul => x[i].wrapping_mul(y[i]),
+            _ => x[i],
+        })),
         _ => return Err(format!("cannot use `{op}` on {} and {}", a.kind().name(), b.kind().name())),
     })
 }
@@ -146,7 +174,7 @@ pub fn binary(op: BinOp, a: &Lanes, b: &Lanes) -> Result<Lanes, String> {
 fn vector(value: &Value, what: &str) -> Result<Rc<Lanes>, String> {
     match value {
         Value::Vec(lanes) => Ok(lanes.clone()),
-        other => Err(format!("{what} must be a vector (f32x4, i32x4 or f32x8), got {}", other.ty())),
+        other => Err(format!("{what} must be a vector (f32x4, i32x4, f32x8, u8x16 or u16x8), got {}", other.ty())),
     }
 }
 
@@ -172,6 +200,7 @@ fn mapf(lanes: &Lanes, function: impl Fn(f32) -> f32) -> Result<Lanes, String> {
         Lanes::F32x4(l) => Lanes::F32x4(l.map(function)),
         Lanes::F32x8(l) => Lanes::F32x8(l.map(function)),
         Lanes::I32x4(_) => return Err("this operation needs a float vector".into()),
+        Lanes::U8x16(_) | Lanes::U16x8(_) => return Err("this operation needs a float vector".into()),
     })
 }
 
@@ -198,7 +227,9 @@ fn compare(a: &Lanes, b: &Lanes, name: &str) -> Result<Lanes, String> {
     Ok(match (a, b) {
         (Lanes::F32x4(x), Lanes::F32x4(y)) => Lanes::I32x4(std::array::from_fn(|i| mask(test(x[i].partial_cmp(&y[i]))))),
         (Lanes::I32x4(x), Lanes::I32x4(y)) => Lanes::I32x4(std::array::from_fn(|i| mask(test(Some(x[i].cmp(&y[i])))))),
-        _ => return Err(format!("simd::{name} compares f32x4 with f32x4 or i32x4 with i32x4")),
+        (Lanes::U8x16(x), Lanes::U8x16(y)) => Lanes::I32x4(std::array::from_fn(|i| mask(test(Some(x[i].cmp(&y[i])))))),
+        (Lanes::U16x8(x), Lanes::U16x8(y)) => Lanes::I32x4(std::array::from_fn(|i| mask(test(Some(x[i].cmp(&y[i])))))),
+        _ => return Err(format!("simd::{name} requires matching vectors")),
     })
 }
 
@@ -214,6 +245,8 @@ fn make(items: &[f64], kind: VKind) -> Result<Lanes, String> {
         VKind::F32x4 => Lanes::F32x4([items[0] as f32, items[1] as f32, items[2] as f32, items[3] as f32]),
         VKind::I32x4 => Lanes::I32x4([whole_i32(items[0])?, whole_i32(items[1])?, whole_i32(items[2])?, whole_i32(items[3])?]),
         VKind::F32x8 => return Err("f32x8 is built from two f32x4 halves".into()),
+        VKind::U8x16 => return Err("u8x16 is constructed with `splat_u8x16` or `from_bytes`".into()),
+        VKind::U16x8 => return Err("u16x8 is constructed with `splat_u16x8`".into()),
     })
 }
 
@@ -224,6 +257,30 @@ pub fn call(item: &str, args: &[Value]) -> R {
             let kind = if item == "f32x4" { VKind::F32x4 } else { VKind::I32x4 };
             let items = [number(args, 0, "x")?, number(args, 1, "y")?, number(args, 2, "z")?, number(args, 3, "w")?];
             wrap(make(&items, kind)?)
+        }
+        "u8x16" => {
+            let mut items = [0u8; 16];
+            for (index, slot) in items.iter_mut().enumerate() {
+                let name = ["a","b","c","d","e","f","g","h","i","j","k","l","m","n","o","p"][index];
+                let value = number(args, index, name)?;
+                if value.fract() != 0.0 || !(0.0..=255.0).contains(&value) {
+                    return Err(format!("simd::u8x16: lane {index} value {value} must be a whole number from 0 to 255"));
+                }
+                *slot = value as u8;
+            }
+            wrap(Lanes::U8x16(items))
+        }
+        "u16x8" => {
+            let mut items = [0u16; 8];
+            for (index, slot) in items.iter_mut().enumerate() {
+                let name = ["a","b","c","d","e","f","g","h"][index];
+                let value = number(args, index, name)?;
+                if value.fract() != 0.0 || !(0.0..=65535.0).contains(&value) {
+                    return Err(format!("simd::u16x8: lane {index} value {value} must be a whole number from 0 to 65535"));
+                }
+                *slot = value as u16;
+            }
+            wrap(Lanes::U16x8(items))
         }
         "f32x8" => {
             let (low, high) = (vector(&args[0], "`low`")?, vector(&args[1], "`high`")?);
@@ -242,6 +299,8 @@ pub fn call(item: &str, args: &[Value]) -> R {
         "splat_f32x4" => wrap(splat(VKind::F32x4, number(args, 0, "value")?)?),
         "splat_i32x4" => wrap(splat(VKind::I32x4, number(args, 0, "value")?)?),
         "splat_f32x8" => wrap(splat(VKind::F32x8, number(args, 0, "value")?)?),
+        "splat_u8x16" => wrap(splat(VKind::U8x16, number(args, 0, "value")?)?),
+        "splat_u16x8" => wrap(splat(VKind::U16x8, number(args, 0, "value")?)?),
         "lane" => {
             let lanes = vector(&args[0], "`vector`")?;
             let index = lane_index(&lanes, number(args, 1, "index")?, "lane")?;
@@ -258,6 +317,8 @@ pub fn call(item: &str, args: &[Value]) -> R {
                     let value = whole_i32(value)?;
                     Lanes::I32x4(std::array::from_fn(|i| if i == index { value } else { l[i] }))
                 }
+                Lanes::U8x16(l) => Lanes::U8x16(std::array::from_fn(|i| if i == index { value.clamp(0.0, 255.0) as u8 } else { l[i] })),
+                Lanes::U16x8(l) => Lanes::U16x8(std::array::from_fn(|i| if i == index { value.clamp(0.0, 65535.0) as u16 } else { l[i] })),
             })
         }
         "sum" | "dot" => {
@@ -274,6 +335,8 @@ pub fn call(item: &str, args: &[Value]) -> R {
                 Lanes::F32x4(l) => f64::from(((l[0] + l[1]) + (l[2] + l[3]) as f32) as f32),
                 Lanes::F32x8(l) => f64::from((((l[0] + l[1]) + (l[2] + l[3])) + ((l[4] + l[5]) + (l[6] + l[7]))) as f32),
                 Lanes::I32x4(l) => l.iter().map(|v| f64::from(*v)).sum(),
+                Lanes::U8x16(l) => l.iter().map(|v| f64::from(*v)).sum(),
+                Lanes::U16x8(l) => l.iter().map(|v| f64::from(*v)).sum(),
             }))
         }
         "min" | "max" => {
@@ -283,11 +346,15 @@ pub fn call(item: &str, args: &[Value]) -> R {
                 (Lanes::I32x4(x), Lanes::I32x4(y)) => {
                     wrap(Lanes::I32x4(std::array::from_fn(|i| if item == "min" { x[i].min(y[i]) } else { x[i].max(y[i]) })))
                 }
+                (Lanes::U8x16(x), Lanes::U8x16(y)) => wrap(Lanes::U8x16(std::array::from_fn(|i| if item == "min" { x[i].min(y[i]) } else { x[i].max(y[i]) }))),
+                (Lanes::U16x8(x), Lanes::U16x8(y)) => wrap(Lanes::U16x8(std::array::from_fn(|i| if item == "min" { x[i].min(y[i]) } else { x[i].max(y[i]) }))),
                 _ => wrap(zipf(&a, &b, function)?),
             }
         }
         "abs" => match &*vector(&args[0], "`vector`")? {
             Lanes::I32x4(l) => wrap(Lanes::I32x4(l.map(i32::wrapping_abs))),
+            Lanes::U8x16(l) => wrap(Lanes::U8x16(*l)),
+            Lanes::U16x8(l) => wrap(Lanes::U16x8(*l)),
             other => wrap(mapf(other, f32::abs)?),
         },
         "sqrt" => wrap(mapf(&*vector(&args[0], "`vector`")?, f32::sqrt)?),
@@ -308,6 +375,8 @@ pub fn call(item: &str, args: &[Value]) -> R {
             wrap(match (&*yes, &*no) {
                 (Lanes::F32x4(a), Lanes::F32x4(b)) => Lanes::F32x4(std::array::from_fn(|i| f32::from_bits((a[i].to_bits() & bits[i] as u32) | (b[i].to_bits() & !(bits[i] as u32))))),
                 (Lanes::I32x4(a), Lanes::I32x4(b)) => Lanes::I32x4(std::array::from_fn(|i| (a[i] & bits[i]) | (b[i] & !bits[i]))),
+                (Lanes::U8x16(a), Lanes::U8x16(b)) => Lanes::U8x16(std::array::from_fn(|i| if bits[i & 3] == 0 { b[i] } else { a[i] })),
+                (Lanes::U16x8(a), Lanes::U16x8(b)) => Lanes::U16x8(std::array::from_fn(|i| if bits[i & 3] == 0 { b[i] } else { a[i] })),
                 _ => return Err("simd::select works on four-lane vectors".into()),
             })
         }
@@ -323,6 +392,8 @@ pub fn call(item: &str, args: &[Value]) -> R {
                 Lanes::F32x4(l) => Lanes::F32x4(std::array::from_fn(|i| l[pick(i)])),
                 Lanes::I32x4(l) => Lanes::I32x4(std::array::from_fn(|i| l[pick(i)])),
                 Lanes::F32x8(_) => return Err("simd::shuffle works on four-lane vectors".into()),
+                Lanes::U8x16(l) => Lanes::U8x16(std::array::from_fn(|i| l[pick(i) % 16])),
+                Lanes::U16x8(l) => Lanes::U16x8(std::array::from_fn(|i| l[pick(i) % 8])),
             })
         }
         "to_f32x4" => match &*vector(&args[0], "`vector`")? {

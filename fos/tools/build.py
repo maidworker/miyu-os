@@ -11,6 +11,7 @@ COMMON = ["-m64", "-std=c11", "-O2", "-ffreestanding", "-fno-builtin", "-fno-sta
 KERNEL_C = [
     "boot/boot.c", "boot/fabric_libc.c", "boot/fallback_font.c", "ui/format.c",
     "arch/x86_64/cpu.c", "arch/x86_64/platform.c", "arch/x86_64/panic.c", "arch/x86_64/paging.c",
+    "arch/x86_64/network.c",
 ]
 KERNEL_S = ["arch/x86_64/interrupts.S", "arch/x86_64/start.S"]
 PAYLOAD_C = ["boot/fabric_libc.c", "boot/fallback_font.c", "gfx/heap.c", "gfx/font.c"]

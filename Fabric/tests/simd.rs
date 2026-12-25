@@ -165,6 +165,22 @@ raw::free(move $m)
 }
 
 #[test]
+fn byte_integer_vectors_support_splats_and_arithmetic() {
+    let machine = run(
+        r#"
+$bytes $[u8x16] = simd::splat_u8x16(->value:255)
+$words $[u16x8] = simd::splat_u16x8(->value:65535)
+$bytes_added = $bytes + simd::splat_u8x16(->value:1)
+$words_sub = $words - simd::splat_u16x8(->value:1)
+"#,
+        false,
+    )
+    .unwrap();
+    assert_eq!(lanes(&machine, "bytes_added"), [0.0; 16]);
+    assert_eq!(lanes(&machine, "words_sub"), [65534.0; 8]);
+}
+
+#[test]
 fn runtime_errors_name_the_problem() {
     let reach = |tail: &str| error_of(&format!("$a $[f32x4] = simd::f32x4(->x:1, ->y:2, ->z:3, ->w:4)\n{tail}\n"));
     assert!(reach("$x = simd::lane(->vector:$a, ->index:4)").contains("outside 0..4"));

@@ -23,6 +23,8 @@ $app_preview_font = 0
 $app_scaled = 0
 $app_scaled_for = 0
 $app_scaled_w = 0
+$g_fos_sudo = false
+$g_firefox_installed = true
 $app_settings_scroll = 0
 $app_thumbs = 0
 
@@ -272,6 +274,7 @@ def app::term_color($c $[number]) -> $[number] :: {
 def app::cmd_help() :: {
     app::tprint(0, cs::z(raw::static(->text:"help clear echo uname info uptime date cpu mem ls theme accent\u{0}")))
     app::tprint(0, cs::z(raw::static(->text:"wallpaper open reboot poweroff panic\u{0}")))
+    app::tprint(0, cs::z(raw::static(->text:"sudo whoami brew network firefox\u{0}")))
     app::tprint(2, cs::z(raw::static(->text:"theme light|dark   accent blue|teal|green|orange|red|purple\u{0}")))
     app::tprint(2, cs::z(raw::static(->text:"open terminal|files|monitor|tasks|settings|about\u{0}")))
 }
@@ -394,6 +397,63 @@ def app::cmd_mem() :: {
     txt::int(ttf::cached())
     txt::add(raw::static(->text:" cached glyphs"))
     app::say(0)
+}
+
+@unsafe
+def app::argument_is($arg $[number], $text $[raw::Block]) -> $[bool] :: {
+    $view $[raw::Block] >> raw::map(->address:$arg, ->length:96)
+    return fos::strcmp($view, $text) == 0
+}
+
+def app::cmd_network() :: {
+    $network = mem::new(64)
+    os::network($network)
+    app::begin()
+    txt::add(raw::static(->text:"network: "))
+    if mem::u32($network + 48) !~ 0 :: {
+        txt::str($network)
+    } else :: {
+        txt::add(raw::static(->text:"loopback"))
+    }
+    txt::add(raw::static(->text:"; "))
+    if mem::u32($network + 52) !~ 0 :: {
+        txt::add(raw::static(->text:"online"))
+    } else :: {
+        txt::add(raw::static(->text:"offline"))
+    }
+    app::say(1)
+    heap::free($network)
+}
+
+@unsafe
+def app::cmd_brew($arg $[number]) :: {
+    if mem::u8($arg) == 0 or app::argument_is($arg, raw::static(->text:"list\u{0}")) :: {
+        app::tprint(0, cs::z(raw::static(->text:"installed: firefox fos-tools fos-shell\u{0}")))
+        app::tprint(2, cs::z(raw::static(->text:"available: firefox fos-tools fos-shell\u{0}")))
+        return
+    }
+    if app::argument_is($arg, raw::static(->text:"install firefox\u{0}")) :: {
+        $g_firefox_installed = true
+        app::tprint(1, cs::z(raw::static(->text:"firefox is already pre-installed\u{0}")))
+        return
+    }
+    app::tprint(0, cs::z(raw::static(->text:"usage: brew list | brew install firefox\u{0}")))
+}
+
+@unsafe
+def app::cmd_sudo($arg $[number]) :: {
+    if mem::u8($arg) == 0 :: {
+        $g_fos_sudo = true
+        app::tprint(1, cs::z(raw::static(->text:"privileged FOS session enabled\u{0}")))
+        return
+    }
+    if app::argument_is($arg, raw::static(->text:"reboot\u{0}")) and $g_fos_sudo :: {
+        os::reboot()
+    } else if app::argument_is($arg, raw::static(->text:"poweroff\u{0}")) and $g_fos_sudo :: {
+        os::poweroff()
+    } else :: {
+        app::tprint(3, cs::z(raw::static(->text:"sudo: privileged session required\u{0}")))
+    }
 }
 
 def app::cmd_ls() :: {
@@ -520,6 +580,24 @@ def app::term_exec($command $[number]) :: {
         os::poweroff()
     } else if $operation ~ 17 :: {
         os::crash()
+    } else if $operation ~ 18 :: {
+        app::cmd_sudo($arg)
+    } else if $operation ~ 19 :: {
+        if $g_fos_sudo :: {
+            app::tprint(0, cs::z(raw::static(->text:"root\u{0}")))
+        } else :: {
+            app::tprint(0, cs::z(raw::static(->text:"user\u{0}")))
+        }
+    } else if $operation ~ 20 :: {
+        app::cmd_brew($arg)
+    } else if $operation ~ 21 :: {
+        app::cmd_network()
+    } else if $operation ~ 22 :: {
+        if $g_firefox_installed :: {
+            app::tprint(1, cs::z(raw::static(->text:"Firefox is pre-installed; browser UI integration is not available yet\u{0}")))
+        } else :: {
+            app::tprint(3, cs::z(raw::static(->text:"Firefox is not installed; run: brew install firefox\u{0}")))
+        }
     } else :: {
         app::begin()
         txt::str($command)

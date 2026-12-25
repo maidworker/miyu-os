@@ -69,9 +69,6 @@ say(raw::static(->text:"\nType: "))
 put_num($fb_type)
 say(raw::static(->text:"\n"))
 
-say(raw::static(->text:"\nPress any key to continue...\n"))
-keyboard_get()
-
 if $fb_address > 0 :: {
     say(raw::static(->text:"Starting graphical desktop...\n"))
     desktop_run($fb_address, $fb_pitch, $fb_width, $fb_height, $fb_bpp)

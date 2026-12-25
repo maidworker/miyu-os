@@ -77,6 +77,14 @@ void fos_display_blit(const uint32_t *src, int stride, int x, int y, int w, int 
     for (int j = 0; j < h; ++j) memcpy(screen + (size_t)(y + j) * W + x, src + (size_t)j * stride, (size_t)w * 4);
 }
 
+void fos_network_status(FosNetInfo *status) {
+    if (!status) return;
+    *status = (FosNetInfo){0};
+    status->ready = 1;
+    status->nic_count = 0;
+    strcpy(status->model, "loopback");
+}
+
 static void shot(const char *name) {
     char path[256];
     snprintf(path, sizeof path, "%s/%s.ppm", outdir, name);
@@ -158,7 +166,7 @@ int main(int argc, char **argv) {
     static FosApi api = {
         FOS_API_VERSION, fos_ms, fos_timer_ticks, fos_keyboard_read, fos_mouse_read, fos_idle, fos_rtc,
         fos_reboot, fos_poweroff, fos_crash, fos_module_count, fos_module_at, fos_module_find, fos_sysinfo,
-        fos_display_size, fos_display_blit, 0, 0
+        fos_display_size, fos_display_blit, 0, 0, fos_network_status
     };
     api.heap_base = malloc(heap_bytes);
     api.heap_size = heap_bytes;

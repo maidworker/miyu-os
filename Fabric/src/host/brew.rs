@@ -78,6 +78,13 @@ impl<'a> Frame<'a> {
             let source_row = job.source_y + (((row - job.y) * 2 + 1) * job.source_height) / (job.height * 2);
             for column in left..right {
                 let source_column = job.source_x + (((column - job.x) * 2 + 1) * job.source_width) / (job.width * 2);
+                if source_row < 0
+                    || source_column < 0
+                    || source_row >= i64::from(texture.height)
+                    || source_column >= i64::from(texture.width)
+                {
+                    continue;
+                }
                 let offset = ((source_row as usize * texture.width as usize) + source_column as usize) * 4;
                 let texel = &texture.pixels[offset..offset + 4];
                 let scale = |value: u8, tint: u8| ((u32::from(value) * u32::from(tint) + 127) / 255) as u8;

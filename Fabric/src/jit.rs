@@ -2289,6 +2289,25 @@ fn bounds_of(site: u32) -> (i64, i64) {
     if site % 2 == 1 { (-(1i64 << (bits - 1)), (1i64 << (bits - 1)) - 1) } else { (0, (1i64 << bits) - 1) }
 }
 
+pub fn inline_candidate(function: &Function) -> bool {
+    if function.yields || function.params.len() > 4 || function.code.len() > 12 {
+        return false;
+    }
+    !function.code.iter().any(|op| matches!(
+        op,
+        Op::Call(_, _) |
+        Op::CallValue(_, _) |
+        Op::CallNative(_, _) |
+        Op::Spawn(_, _) |
+        Op::MakeClosure(_, _) |
+        Op::Yield
+    ))
+}
+
+pub fn index_in_bounds(index: u64, len: u64) -> bool {
+    index < len
+}
+
 pub(crate) fn zero_of(b: &mut FunctionBuilder, ty: T) -> ir::Value {
     match ty {
         T::Block | T::Val => b.ins().iconst(types::I64, 0),

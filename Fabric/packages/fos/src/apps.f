@@ -293,6 +293,26 @@ def fos::app_term_command($command $[raw::Block]) -> $[number] :: {
     if fos::strcmp($command, $candidate) == 0 :: {
         return 17
     }
+    $candidate $[raw::Block] >> raw::static(->text:"sudo\u{0}")
+    if fos::strcmp($command, $candidate) == 0 :: {
+        return 18
+    }
+    $candidate $[raw::Block] >> raw::static(->text:"whoami\u{0}")
+    if fos::strcmp($command, $candidate) == 0 :: {
+        return 19
+    }
+    $candidate $[raw::Block] >> raw::static(->text:"brew\u{0}")
+    if fos::strcmp($command, $candidate) == 0 :: {
+        return 20
+    }
+    $candidate $[raw::Block] >> raw::static(->text:"network\u{0}")
+    if fos::strcmp($command, $candidate) == 0 :: {
+        return 21
+    }
+    $candidate $[raw::Block] >> raw::static(->text:"firefox\u{0}")
+    if fos::strcmp($command, $candidate) == 0 :: {
+        return 22
+    }
     return 0
 }
 

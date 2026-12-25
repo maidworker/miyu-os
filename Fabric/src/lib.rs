@@ -40,7 +40,7 @@ pub mod value;
 pub mod verify;
 pub mod vm;
 mod host;
-pub use host::raw::Raw;
+pub use host::raw::{BlockPool, Raw};
 pub mod ink;
 pub mod brew;
 pub mod eng;

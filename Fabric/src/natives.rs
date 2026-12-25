@@ -523,6 +523,18 @@ pub const NATIVES: &[NativeSig] = &[
     plain("simd::splat_f32x4", &[lab("value", Ty::Num)], Ty::Vec(VKind::F32x4)),
     plain("simd::splat_i32x4", &[lab("value", Ty::Num)], Ty::Vec(VKind::I32x4)),
     plain("simd::splat_f32x8", &[lab("value", Ty::Num)], Ty::Vec(VKind::F32x8)),
+    plain("simd::u8x16", &[
+        lab("a", Ty::Num), lab("b", Ty::Num), lab("c", Ty::Num), lab("d", Ty::Num),
+        lab("e", Ty::Num), lab("f", Ty::Num), lab("g", Ty::Num), lab("h", Ty::Num),
+        lab("i", Ty::Num), lab("j", Ty::Num), lab("k", Ty::Num), lab("l", Ty::Num),
+        lab("m", Ty::Num), lab("n", Ty::Num), lab("o", Ty::Num), lab("p", Ty::Num),
+    ], Ty::Vec(VKind::U8x16)),
+    plain("simd::u16x8", &[
+        lab("a", Ty::Num), lab("b", Ty::Num), lab("c", Ty::Num), lab("d", Ty::Num),
+        lab("e", Ty::Num), lab("f", Ty::Num), lab("g", Ty::Num), lab("h", Ty::Num),
+    ], Ty::Vec(VKind::U16x8)),
+    plain("simd::splat_u8x16", &[lab("value", Ty::Num)], Ty::Vec(VKind::U8x16)),
+    plain("simd::splat_u16x8", &[lab("value", Ty::Num)], Ty::Vec(VKind::U16x8)),
     plain("simd::low", &[lab("vector", Ty::Vec(VKind::F32x8))], Ty::Vec(VKind::F32x4)),
     plain("simd::high", &[lab("vector", Ty::Vec(VKind::F32x8))], Ty::Vec(VKind::F32x4)),
     plain("simd::lane", &[lab("vector", Ty::Any), lab("index", Ty::Num)], Ty::Num),

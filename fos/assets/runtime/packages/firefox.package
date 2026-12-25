@@ -1,0 +1,4 @@
+name=Firefox
+kind=browser
+version=preinstalled
+status=installed

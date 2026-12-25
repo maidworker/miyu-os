@@ -177,6 +177,36 @@ impl TypeEnvironment {
         if self.structs.contains_key(&definition.name) {
             return Err(format!("type `{}` is already defined", definition.name));
         }
+
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub struct SliceBounds {
+            pub offset: usize,
+            pub len: usize,
+        }
+
+        impl SliceBounds {
+            pub const fn new(offset: usize, len: usize) -> Self {
+                Self { offset, len }
+            }
+
+            pub fn checked_index(&self, index: usize) -> Result<usize, String> {
+                if index >= self.len {
+                    return Err(format!("index {index} is outside slice bounds 0..{}", self.len));
+                }
+                self.offset.checked_add(index).ok_or_else(|| "slice offset overflow".to_string())
+            }
+
+            pub fn checked_range(&self, offset: usize, len: usize) -> Result<Self, String> {
+                let end = offset.checked_add(len).ok_or_else(|| "slice range overflow".to_string())?;
+                if end > self.len {
+                    return Err(format!("range {offset}..{end} is outside slice bounds 0..{}", self.len));
+                }
+                Ok(Self::new(
+                    self.offset.checked_add(offset).ok_or_else(|| "slice offset overflow".to_string())?,
+                    len,
+                ))
+            }
+        }
         let mut names = BTreeSet::new();
         for field in &definition.fields {
             if !names.insert(field.name.clone()) {
@@ -396,6 +426,15 @@ mod tests {
         assert_eq!(env.layout(&Type::reference(Type::byte_slice()), target).unwrap().size, 16);
         assert_eq!(env.layout(&Type::reference(Type::Int(IntWidth::U8)), target).unwrap().size, 8);
         assert_eq!(env.layout(&Type::raw_pointer(Type::Int(IntWidth::U8)), target).unwrap().size, 8);
+    }
+
+    #[test]
+    fn slice_bounds_reject_indexes_and_ranges() {
+        let bounds = SliceBounds::new(16, 8);
+        assert_eq!(bounds.checked_index(3).unwrap(), 19);
+        assert!(bounds.checked_index(8).is_err());
+        assert_eq!(bounds.checked_range(2, 4).unwrap(), SliceBounds::new(18, 4));
+        assert!(bounds.checked_range(7, 2).is_err());
     }
 
     #[test]
