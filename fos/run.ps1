@@ -196,7 +196,7 @@ try {
     Write-Host "Launching FOS in QEMU..."
     Write-Host "Click the VM window to capture input. Press Ctrl+Alt+G to release it."
 
-    & $qemu.Source -m 512M -cpu max -cdrom build\fos.iso -boot d -display sdl -vga std -serial none -monitor none -no-reboot
+    & $qemu.Source -m 512M -cpu max -netdev user,id=net0 -device virtio-net-pci,netdev=net0,disable-modern=on -cdrom build\fos.iso -boot d -display sdl -vga std -serial none -monitor none -no-reboot
 
     if ($LASTEXITCODE -ne 0) {
         Write-Host "QEMU exited with code $LASTEXITCODE"

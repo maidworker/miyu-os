@@ -58,7 +58,7 @@ grub-mkrescue -o build/fos.iso build/iso
 
 echo "run.sh: build/fos.iso created"
 if [[ $NO_RUN == 1 ]]; then exit 0; fi
-QEMU=(qemu-system-x86_64 -m 512M -cpu max -cdrom build/fos.iso -boot d -display sdl -vga std -serial none -monitor none -no-reboot)
+QEMU=(qemu-system-x86_64 -m 512M -cpu max -netdev user,id=net0 -device virtio-net-pci,netdev=net0,disable-modern=on -cdrom build/fos.iso -boot d -display sdl -vga std -serial none -monitor none -no-reboot)
 if [[ $UEFI == 1 ]]; then
   cp "$OVMF_VARS" build/ovmf-vars.fd
   QEMU+=(-drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE" -drive "if=pflash,format=raw,file=build/ovmf-vars.fd")

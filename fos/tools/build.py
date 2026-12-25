@@ -16,7 +16,7 @@ KERNEL_S = ["arch/x86_64/interrupts.S", "arch/x86_64/start.S"]
 PAYLOAD_C = ["boot/fabric_libc.c", "boot/fallback_font.c", "gfx/heap.c", "gfx/font.c"]
 
 FABRIC_MODULES = [
-    "lib.f", "mem.f", "str.f", "fmt.f", "net.f", "wm.f", "input.f", "apps.f",
+    "lib.f", "mem.f", "str.f", "fmt.f", "net.f", "eth.f", "arp.f", "ipv4.f", "udp.f", "dhcp.f", "dns.f", "tcp.f", "http.f", "wm.f", "input.f", "apps.f",
     "core.f", "platform.f", "gfx.f", "png.f", "views.f", "desktop.f",
 ]
 KERNEL_FABRIC_MODULES = ["str.f"]

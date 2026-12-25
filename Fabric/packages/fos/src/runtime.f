@@ -413,8 +413,8 @@ def fos::fmt_size($buffer $[raw::Block], $capacity $[number], $bytes $[number]) 
 }
 
 
-^ Bare-metal PCI and legacy virtio-net transport. This module moves raw Ethernet
-^ frames; protocol layers such as ARP, IPv4, UDP and TCP belong above this API.
+^ Bare-metal PCI discovery and legacy virtio-net transport for the Fabric
+^ Ethernet, IPv4 and transport modules layered above this device interface.
 
 $net_ready = false
 $net_attempted = false
@@ -685,6 +685,1208 @@ def net::ready() -> $[bool] :: {
 
 def net::mac() -> $[number] :: {
     return $net_mac
+}
+
+
+^ Ethernet framing for the FOS virtio-net device.
+
+$eth_ready = false
+$eth_rx_buffer = 0
+$eth_tx_buffer = 0
+$eth_rx_length = 0
+
+def ethernet::init() -> $[bool] :: {
+    if $eth_ready :: {
+        return true
+    }
+    if net::init() == false :: {
+        return false
+    }
+    $eth_rx_buffer = heap::alloc(2048)
+    $eth_tx_buffer = heap::alloc(1514)
+    if $eth_rx_buffer ~ 0 or $eth_tx_buffer ~ 0 :: {
+        if $eth_rx_buffer !~ 0 :: {
+            heap::free($eth_rx_buffer)
+        }
+        if $eth_tx_buffer !~ 0 :: {
+            heap::free($eth_tx_buffer)
+        }
+        $eth_rx_buffer = 0
+        $eth_tx_buffer = 0
+        return false
+    }
+    $eth_ready = true
+    return true
+}
+
+def ethernet::mac_byte($index $[number]) -> $[number] :: {
+    if $index < 0 or $index >= 6 :: {
+        return 0
+    }
+    $divisor = 1
+    $i = 0
+    while $i < $index :: {
+        $divisor *= 256
+        $i += 1
+    }
+    return (net::mac() // $divisor) % 256
+}
+
+def ethernet::mac() -> $[number] :: {
+    return net::mac()
+}
+
+def ethernet::type() -> $[number] :: {
+    return mem::u8($eth_rx_buffer + 12) * 256 + mem::u8($eth_rx_buffer + 13)
+}
+
+def ethernet::payload() -> $[number] :: {
+    return $eth_rx_buffer + 14
+}
+
+def ethernet::length() -> $[number] :: {
+    return $eth_rx_length - 14
+}
+
+@unsafe
+def ethernet::send($destination $[number], $kind $[number], $payload $[number], $length $[number]) -> $[number] :: {
+    if $eth_ready == false or $length < 0 or $length > 1500 :: {
+        return -1
+    }
+    $frame $[raw::Block] >> raw::map(->address:$eth_tx_buffer, ->length:$length + 14)
+    $i = 0
+    $divisor = 1
+    while $i < 6 :: {
+        raw::store(->block:$frame, ->offset:$i, ->type:"u8", ->value:($destination // $divisor) % 256)
+        raw::store(->block:$frame, ->offset:$i + 6, ->type:"u8", ->value:ethernet::mac_byte($i))
+        $divisor *= 256
+        $i += 1
+    }
+    raw::store(->block:$frame, ->offset:12, ->type:"u16", ->endian:"big", ->value:$kind)
+    if $length > 0 :: {
+        $source $[raw::Block] >> raw::map(->address:$payload, ->length:$length)
+        raw::copy(->from:$source, ->from_offset:0, ->to:$frame, ->to_offset:14, ->length:$length)
+    }
+    return net::send($frame, 0, $length + 14)
+}
+
+@unsafe
+def ethernet::poll() -> $[number] :: {
+    if ethernet::init() == false :: {
+        return -1
+    }
+    $buffer $[raw::Block] >> raw::map(->address:$eth_rx_buffer, ->length:2048)
+    $eth_rx_length = net::receive($buffer, 0, 2048)
+    if $eth_rx_length < 14 :: {
+        return 0
+    }
+    return $eth_rx_length
+}
+
+
+^ Address resolution and request/reply handling for IPv4.
+
+$arp_cached_ip = 0
+$arp_cached_mac = 0
+
+def arp::cache($address $[number], $mac $[number]) :: {
+    $arp_cached_ip = $address
+    $arp_cached_mac = $mac
+}
+
+@unsafe
+def arp::process() -> $[bool] :: {
+    if ethernet::type() !~ 2054 or ethernet::length() < 28 :: {
+        return false
+    }
+    $packet = ethernet::payload()
+    if mem::u8($packet) ~ 0 and mem::u8($packet + 1) ~ 1 and mem::u8($packet + 2) ~ 8 and mem::u8($packet + 3) ~ 0 and mem::u8($packet + 4) ~ 6 and mem::u8($packet + 5) ~ 4 :: {
+        $operation = mem::u8($packet + 6) * 256 + mem::u8($packet + 7)
+        $sender_mac = 0
+        $factor = 1
+        $i = 0
+        while $i < 6 :: {
+            $sender_mac += mem::u8($packet + 8 + $i) * $factor
+            $factor *= 256
+            $i += 1
+        }
+        $sender_ip = mem::u8($packet + 14) * 16777216 + mem::u8($packet + 15) * 65536 + mem::u8($packet + 16) * 256 + mem::u8($packet + 17)
+        if $sender_ip !~ 0 :: {
+            arp::cache($sender_ip, $sender_mac)
+        }
+        $target_ip = mem::u8($packet + 24) * 16777216 + mem::u8($packet + 25) * 65536 + mem::u8($packet + 26) * 256 + mem::u8($packet + 27)
+        if $operation ~ 1 and $target_ip ~ ipv4::local() :: {
+            $reply_address = heap::alloc(28)
+            if $reply_address ~ 0 :: {
+                return false
+            }
+            $reply $[raw::Block] >> raw::map(->address:$reply_address, ->length:28)
+            raw::store(->block:$reply, ->offset:0, ->type:"u16", ->endian:"big", ->value:1)
+            raw::store(->block:$reply, ->offset:2, ->type:"u16", ->endian:"big", ->value:2048)
+            raw::store(->block:$reply, ->offset:4, ->type:"u8", ->value:6)
+            raw::store(->block:$reply, ->offset:5, ->type:"u8", ->value:4)
+            raw::store(->block:$reply, ->offset:6, ->type:"u16", ->endian:"big", ->value:2)
+            $i = 0
+            $factor = 1
+            while $i < 6 :: {
+                raw::store(->block:$reply, ->offset:8 + $i, ->type:"u8", ->value:ethernet::mac_byte($i))
+                raw::store(->block:$reply, ->offset:18 + $i, ->type:"u8", ->value:($sender_mac // $factor) % 256)
+                $factor *= 256
+                $i += 1
+            }
+            raw::store(->block:$reply, ->offset:14, ->type:"u32", ->endian:"big", ->value:ipv4::local())
+            raw::store(->block:$reply, ->offset:24, ->type:"u32", ->endian:"big", ->value:$sender_ip)
+            ethernet::send($sender_mac, 2054, $reply_address, 28)
+            heap::free($reply_address)
+            return true
+        }
+        return $operation ~ 2 and $target_ip ~ ipv4::local()
+    }
+    return false
+}
+
+@unsafe
+def arp::resolve($address $[number], $timeout $[number]) -> $[number] :: {
+    if $address ~ 0 or ethernet::init() == false :: {
+        return 0
+    }
+    if $arp_cached_ip ~ $address :: {
+        return $arp_cached_mac
+    }
+    $request_address = heap::alloc(28)
+    if $request_address ~ 0 :: {
+        return 0
+    }
+    $request $[raw::Block] >> raw::map(->address:$request_address, ->length:28)
+    raw::fill(->block:$request, ->offset:0, ->length:28, ->value:0)
+    raw::store(->block:$request, ->offset:0, ->type:"u16", ->endian:"big", ->value:1)
+    raw::store(->block:$request, ->offset:2, ->type:"u16", ->endian:"big", ->value:2048)
+    raw::store(->block:$request, ->offset:4, ->type:"u8", ->value:6)
+    raw::store(->block:$request, ->offset:5, ->type:"u8", ->value:4)
+    raw::store(->block:$request, ->offset:6, ->type:"u16", ->endian:"big", ->value:1)
+    $i = 0
+    while $i < 6 :: {
+        raw::store(->block:$request, ->offset:8 + $i, ->type:"u8", ->value:ethernet::mac_byte($i))
+        $i += 1
+    }
+    raw::store(->block:$request, ->offset:14, ->type:"u32", ->endian:"big", ->value:ipv4::local())
+    raw::store(->block:$request, ->offset:24, ->type:"u32", ->endian:"big", ->value:$address)
+    ethernet::send(281474976710655, 2054, $request_address, 28)
+    heap::free($request_address)
+    $deadline = os::ms() + $timeout
+    while os::ms() < $deadline :: {
+        $length = ethernet::poll()
+        if $length > 0 and ethernet::type() ~ 2054 :: {
+            arp::process()
+            if $arp_cached_ip ~ $address :: {
+                return $arp_cached_mac
+            }
+        } else :: {
+            asm::pause()
+        }
+    }
+    return 0
+}
+
+
+^ IPv4 packet construction, validation and routing.
+
+$ip_local = 0
+$ip_mask = 0
+$ip_gateway = 0
+$ip_dns = 0
+$ip_identification = 1
+$ip_rx_source = 0
+$ip_rx_destination = 0
+$ip_rx_protocol = 0
+$ip_rx_payload = 0
+$ip_rx_length = 0
+
+def ipv4::configure($local $[number], $mask $[number], $gateway $[number], $dns $[number]) :: {
+    $ip_local = $local
+    $ip_mask = $mask
+    $ip_gateway = $gateway
+    $ip_dns = $dns
+}
+
+def ipv4::local() -> $[number] :: {
+    return $ip_local
+}
+
+def ipv4::mask() -> $[number] :: {
+    return $ip_mask
+}
+
+def ipv4::gateway() -> $[number] :: {
+    return $ip_gateway
+}
+
+def ipv4::dns() -> $[number] :: {
+    return $ip_dns
+}
+
+def ipv4::octet($address $[number], $index $[number]) -> $[number] :: {
+    if $index < 0 or $index > 3 :: {
+        return 0
+    }
+    $divisor = 1
+    $i = 0
+    while $i < 3 - $index :: {
+        $divisor *= 256
+        $i += 1
+    }
+    return ($address // $divisor) % 256
+}
+
+def ipv4::same_subnet($left $[number], $right $[number]) -> $[bool] :: {
+    $i = 0
+    while $i < 4 :: {
+        $mask_byte = ipv4::octet($ip_mask, $i)
+        $block = 256 - $mask_byte
+        if (ipv4::octet($left, $i) // $block) !~ (ipv4::octet($right, $i) // $block) :: {
+            return false
+        }
+        $i += 1
+    }
+    return true
+}
+
+@unsafe
+def ipv4::checksum($address $[number], $length $[number]) -> $[number] :: {
+    $sum = 0
+    $index = 0
+    while $index + 1 < $length :: {
+        $sum += mem::u8($address + $index) * 256 + mem::u8($address + $index + 1)
+        $index += 2
+    }
+    if $index < $length :: {
+        $sum += mem::u8($address + $index) * 256
+    }
+    while $sum > 65535 :: {
+        $sum = ($sum % 65536) + ($sum // 65536)
+    }
+    return 65535 - $sum
+}
+
+@unsafe
+def ipv4::send($destination $[number], $protocol $[number], $payload $[number], $length $[number]) -> $[number] :: {
+    if ethernet::init() == false or $length < 0 or $length > 1480 :: {
+        return -1
+    }
+    $destination_mac = 281474976710655
+    if $destination !~ 4294967295 :: {
+        $next_hop = $destination
+        if ipv4::same_subnet($ip_local, $destination) == false :: {
+            $next_hop = $ip_gateway
+        }
+        $destination_mac = arp::resolve($next_hop, 1500)
+        if $destination_mac ~ 0 :: {
+            return -1
+        }
+    }
+    $packet_address = heap::alloc($length + 20)
+    if $packet_address ~ 0 :: {
+        return -1
+    }
+    $packet $[raw::Block] >> raw::map(->address:$packet_address, ->length:$length + 20)
+    raw::fill(->block:$packet, ->offset:0, ->length:20, ->value:0)
+    raw::store(->block:$packet, ->offset:0, ->type:"u8", ->value:69)
+    raw::store(->block:$packet, ->offset:2, ->type:"u16", ->endian:"big", ->value:$length + 20)
+    raw::store(->block:$packet, ->offset:4, ->type:"u16", ->endian:"big", ->value:$ip_identification)
+    raw::store(->block:$packet, ->offset:6, ->type:"u16", ->endian:"big", ->value:16384)
+    raw::store(->block:$packet, ->offset:8, ->type:"u8", ->value:64)
+    raw::store(->block:$packet, ->offset:9, ->type:"u8", ->value:$protocol)
+    raw::store(->block:$packet, ->offset:12, ->type:"u32", ->endian:"big", ->value:$ip_local)
+    raw::store(->block:$packet, ->offset:16, ->type:"u32", ->endian:"big", ->value:$destination)
+    $checksum = ipv4::checksum($packet_address, 20)
+    raw::store(->block:$packet, ->offset:10, ->type:"u16", ->endian:"big", ->value:$checksum)
+    if $length > 0 :: {
+        $data $[raw::Block] >> raw::map(->address:$payload, ->length:$length)
+        raw::copy(->from:$data, ->from_offset:0, ->to:$packet, ->to_offset:20, ->length:$length)
+    }
+    $ip_identification = ($ip_identification + 1) % 65536
+    $result = ethernet::send($destination_mac, 2048, $packet_address, $length + 20)
+    heap::free($packet_address)
+    return $result
+}
+
+@unsafe
+def ipv4::poll() -> $[bool] :: {
+    while true :: {
+        $frame_length = ethernet::poll()
+        if $frame_length <= 0 :: {
+            return false
+        }
+        if ethernet::type() ~ 2054 :: {
+            arp::process()
+        } else if ethernet::type() ~ 2048 and ethernet::length() >= 20 :: {
+            $packet = ethernet::payload()
+            $version = mem::u8($packet) // 16
+            $header_length = (mem::u8($packet) % 16) * 4
+            $total_length = mem::u8($packet + 2) * 256 + mem::u8($packet + 3)
+            $fragment = mem::u8($packet + 6) * 256 + mem::u8($packet + 7)
+            if $version ~ 4 and $header_length >= 20 and $header_length <= 60 and $total_length >= $header_length and $total_length <= ethernet::length() and mem::u8($packet + 8) > 0 and ($fragment // 32768) % 2 ~ 0 and ($fragment // 8192) % 2 ~ 0 and $fragment % 8192 ~ 0 and ipv4::checksum($packet, $header_length) ~ 0 :: {
+                $destination = mem::u8($packet + 16) * 16777216 + mem::u8($packet + 17) * 65536 + mem::u8($packet + 18) * 256 + mem::u8($packet + 19)
+                if $destination ~ $ip_local or $destination ~ 4294967295 or $ip_local ~ 0 :: {
+                    $ip_rx_source = mem::u8($packet + 12) * 16777216 + mem::u8($packet + 13) * 65536 + mem::u8($packet + 14) * 256 + mem::u8($packet + 15)
+                    $ip_rx_destination = $destination
+                    $ip_rx_protocol = mem::u8($packet + 9)
+                    $ip_rx_payload = $packet + $header_length
+                    $ip_rx_length = $total_length - $header_length
+                    return true
+                }
+            }
+        }
+    }
+    return false
+}
+
+
+^ UDP packet construction, checksum validation and bounded polling receive.
+
+$udp_rx_source_ip = 0
+$udp_rx_source_port = 0
+
+def udp::source_ip() -> $[number] :: {
+    return $udp_rx_source_ip
+}
+
+def udp::source_port() -> $[number] :: {
+    return $udp_rx_source_port
+}
+
+@unsafe
+def udp::checksum($source $[number], $destination $[number], $packet $[number], $length $[number]) -> $[number] :: {
+    $sum = ipv4::octet($source, 0) * 256 + ipv4::octet($source, 1)
+    $sum += ipv4::octet($source, 2) * 256 + ipv4::octet($source, 3)
+    $sum += ipv4::octet($destination, 0) * 256 + ipv4::octet($destination, 1)
+    $sum += ipv4::octet($destination, 2) * 256 + ipv4::octet($destination, 3)
+    $sum += 17 + $length
+    $index = 0
+    while $index + 1 < $length :: {
+        $sum += mem::u8($packet + $index) * 256 + mem::u8($packet + $index + 1)
+        $index += 2
+    }
+    if $index < $length :: {
+        $sum += mem::u8($packet + $index) * 256
+    }
+    while $sum > 65535 :: {
+        $sum = ($sum % 65536) + ($sum // 65536)
+    }
+    return 65535 - $sum
+}
+
+@unsafe
+def udp::send_to($destination $[number], $source_port $[number], $destination_port $[number], $payload $[number], $length $[number]) -> $[number] :: {
+    if $source_port < 1 or $source_port > 65535 or $destination_port < 1 or $destination_port > 65535 or $length < 0 or $length > 1472 :: {
+        return -1
+    }
+    $packet_length = $length + 8
+    $packet_address = heap::alloc($packet_length)
+    if $packet_address ~ 0 :: {
+        return -1
+    }
+    $packet $[raw::Block] >> raw::map(->address:$packet_address, ->length:$packet_length)
+    raw::store(->block:$packet, ->offset:0, ->type:"u16", ->endian:"big", ->value:$source_port)
+    raw::store(->block:$packet, ->offset:2, ->type:"u16", ->endian:"big", ->value:$destination_port)
+    raw::store(->block:$packet, ->offset:4, ->type:"u16", ->endian:"big", ->value:$packet_length)
+    raw::store(->block:$packet, ->offset:6, ->type:"u16", ->endian:"big", ->value:0)
+    if $length > 0 :: {
+        $data $[raw::Block] >> raw::map(->address:$payload, ->length:$length)
+        raw::copy(->from:$data, ->from_offset:0, ->to:$packet, ->to_offset:8, ->length:$length)
+    }
+    $checksum = udp::checksum(ipv4::local(), $destination, $packet_address, $packet_length)
+    if $checksum ~ 0 :: {
+        $checksum = 65535
+    }
+    raw::store(->block:$packet, ->offset:6, ->type:"u16", ->endian:"big", ->value:$checksum)
+    $sent = ipv4::send($destination, 17, $packet_address, $packet_length)
+    heap::free($packet_address)
+    return $sent
+}
+
+@unsafe
+def udp::receive($destination_port $[number], $output $[number], $capacity $[number], $timeout $[number]) -> $[number] :: {
+    if $destination_port < 1 or $destination_port > 65535 or $capacity < 0 :: {
+        return -1
+    }
+    $deadline = os::ms() + $timeout
+    while os::ms() < $deadline :: {
+        if ipv4::poll() :: {
+            if $ip_rx_protocol ~ 17 and $ip_rx_length >= 8 :: {
+                $packet = $ip_rx_payload
+                $source_port = mem::u8($packet) * 256 + mem::u8($packet + 1)
+                $target_port = mem::u8($packet + 2) * 256 + mem::u8($packet + 3)
+                $length = mem::u8($packet + 4) * 256 + mem::u8($packet + 5)
+                $checksum = mem::u8($packet + 6) * 256 + mem::u8($packet + 7)
+                if $target_port ~ $destination_port and $length >= 8 and $length <= $ip_rx_length and ($checksum ~ 0 or udp::checksum($ip_rx_source, $ip_rx_destination, $packet, $length) ~ 0) :: {
+                    $payload_length = $length - 8
+                    if $payload_length > $capacity :: {
+                        return -1
+                    }
+                    if $payload_length > 0 :: {
+                        mem::copy($output, $packet + 8, $payload_length)
+                    }
+                    $udp_rx_source_ip = $ip_rx_source
+                    $udp_rx_source_port = $source_port
+                    return $payload_length
+                }
+            }
+        } else :: {
+            asm::pause()
+        }
+    }
+    return 0
+}
+
+
+^ DHCP client for IPv4 address, subnet, default gateway and DNS options.
+
+$dhcp_transaction = 1297704241
+$dhcp_message_type = 0
+$dhcp_offered_ip = 0
+$dhcp_server_ip = 0
+$dhcp_subnet = 0
+$dhcp_router = 0
+$dhcp_dns_server = 0
+
+def dhcp::message_type() -> $[number] :: {
+    return $dhcp_message_type
+}
+
+@unsafe
+def dhcp::build($address $[number], $kind $[number], $requested_ip $[number], $server $[number]) :: {
+    $packet $[raw::Block] >> raw::map(->address:$address, ->length:300)
+    raw::fill(->block:$packet, ->offset:0, ->length:300, ->value:0)
+    raw::store(->block:$packet, ->offset:0, ->type:"u8", ->value:1)
+    raw::store(->block:$packet, ->offset:1, ->type:"u8", ->value:1)
+    raw::store(->block:$packet, ->offset:2, ->type:"u8", ->value:6)
+    raw::store(->block:$packet, ->offset:4, ->type:"u32", ->endian:"big", ->value:$dhcp_transaction)
+    raw::store(->block:$packet, ->offset:10, ->type:"u16", ->endian:"big", ->value:32768)
+    $i = 0
+    while $i < 6 :: {
+        raw::store(->block:$packet, ->offset:28 + $i, ->type:"u8", ->value:ethernet::mac_byte($i))
+        $i += 1
+    }
+    raw::store(->block:$packet, ->offset:236, ->type:"u32", ->endian:"big", ->value:1669485411)
+    raw::store(->block:$packet, ->offset:240, ->type:"u8", ->value:53)
+    raw::store(->block:$packet, ->offset:241, ->type:"u8", ->value:1)
+    raw::store(->block:$packet, ->offset:242, ->type:"u8", ->value:$kind)
+    $offset = 243
+    if $kind ~ 1 :: {
+        raw::store(->block:$packet, ->offset:$offset, ->type:"u8", ->value:55)
+        raw::store(->block:$packet, ->offset:$offset + 1, ->type:"u8", ->value:4)
+        raw::store(->block:$packet, ->offset:$offset + 2, ->type:"u8", ->value:1)
+        raw::store(->block:$packet, ->offset:$offset + 3, ->type:"u8", ->value:3)
+        raw::store(->block:$packet, ->offset:$offset + 4, ->type:"u8", ->value:6)
+        raw::store(->block:$packet, ->offset:$offset + 5, ->type:"u8", ->value:51)
+        $offset += 6
+    } else :: {
+        raw::store(->block:$packet, ->offset:$offset, ->type:"u8", ->value:50)
+        raw::store(->block:$packet, ->offset:$offset + 1, ->type:"u8", ->value:4)
+        raw::store(->block:$packet, ->offset:$offset + 2, ->type:"u32", ->endian:"big", ->value:$requested_ip)
+        $offset += 6
+        if $server !~ 0 :: {
+            raw::store(->block:$packet, ->offset:$offset, ->type:"u8", ->value:54)
+            raw::store(->block:$packet, ->offset:$offset + 1, ->type:"u8", ->value:4)
+            raw::store(->block:$packet, ->offset:$offset + 2, ->type:"u32", ->endian:"big", ->value:$server)
+            $offset += 6
+        }
+    }
+    raw::store(->block:$packet, ->offset:$offset, ->type:"u8", ->value:255)
+}
+
+@unsafe
+def dhcp::parse($address $[number], $length $[number], $expected_type $[number]) -> $[bool] :: {
+    if $length < 240 :: {
+        return false
+    }
+    $packet $[raw::Block] >> raw::map(->address:$address, ->length:$length)
+    if raw::load(->block:$packet, ->offset:0, ->type:"u8") !~ 2 or raw::load(->block:$packet, ->offset:4, ->type:"u32", ->endian:"big") !~ $dhcp_transaction or raw::load(->block:$packet, ->offset:236, ->type:"u32", ->endian:"big") !~ 1669485411 :: {
+        return false
+    }
+    $matches = true
+    $i = 0
+    while $i < 6 :: {
+        if raw::load(->block:$packet, ->offset:28 + $i, ->type:"u8") !~ ethernet::mac_byte($i) :: {
+            $matches = false
+        }
+        $i += 1
+    }
+    if $matches == false :: {
+        return false
+    }
+    $yiaddr = raw::load(->block:$packet, ->offset:16, ->type:"u32", ->endian:"big")
+    $kind = 0
+    $subnet = 0
+    $router = 0
+    $dns = 0
+    $server = udp::source_ip()
+    $offset = 240
+    while $offset < $length :: {
+        $option = raw::load(->block:$packet, ->offset:$offset, ->type:"u8")
+        if $option ~ 255 :: {
+            $offset = $length
+        } else if $option ~ 0 :: {
+            $offset += 1
+        } else :: {
+            if $offset + 1 >= $length :: {
+                return false
+            }
+            $size = raw::load(->block:$packet, ->offset:$offset + 1, ->type:"u8")
+            if $offset + 2 + $size > $length :: {
+                return false
+            }
+            if $option ~ 53 and $size ~ 1 :: {
+                $kind = raw::load(->block:$packet, ->offset:$offset + 2, ->type:"u8")
+            } else if $option ~ 1 and $size >= 4 :: {
+                $subnet = raw::load(->block:$packet, ->offset:$offset + 2, ->type:"u32", ->endian:"big")
+            } else if $option ~ 3 and $size >= 4 :: {
+                $router = raw::load(->block:$packet, ->offset:$offset + 2, ->type:"u32", ->endian:"big")
+            } else if $option ~ 6 and $size >= 4 :: {
+                $dns = raw::load(->block:$packet, ->offset:$offset + 2, ->type:"u32", ->endian:"big")
+            } else if $option ~ 54 and $size ~ 4 :: {
+                $server = raw::load(->block:$packet, ->offset:$offset + 2, ->type:"u32", ->endian:"big")
+            }
+            $offset += $size + 2
+        }
+    }
+    if $kind !~ $expected_type :: {
+        return false
+    }
+    if $expected_type ~ 2 :: {
+        $dhcp_offered_ip = $yiaddr
+        $dhcp_server_ip = $server
+        $dhcp_subnet = $subnet
+        $dhcp_router = $router
+        $dhcp_dns_server = $dns
+        return $yiaddr !~ 0 and $server !~ 0
+    }
+    if $yiaddr ~ 0 :: {
+        $yiaddr = $dhcp_offered_ip
+    }
+    if $subnet ~ 0 :: {
+        $subnet = $dhcp_subnet
+    }
+    if $router ~ 0 :: {
+        $router = $dhcp_router
+    }
+    if $dns ~ 0 :: {
+        $dns = $dhcp_dns_server
+    }
+    if $server ~ 0 :: {
+        $server = $dhcp_server_ip
+    }
+    if $yiaddr ~ 0 or $subnet ~ 0 or $router ~ 0 or $dns ~ 0 or $server ~ 0 :: {
+        return false
+    }
+    $dhcp_offered_ip = $yiaddr
+    $dhcp_server_ip = $server
+    $dhcp_subnet = $subnet
+    $dhcp_router = $router
+    $dhcp_dns_server = $dns
+    return true
+}
+
+@unsafe
+def dhcp::receive($buffer $[number], $expected_type $[number], $timeout $[number]) -> $[bool] :: {
+    $deadline = os::ms() + $timeout
+    while os::ms() < $deadline :: {
+        $length = udp::receive(68, $buffer, 1500, 100)
+        if $length > 0 and udp::source_port() ~ 67 :: {
+            if dhcp::parse($buffer, $length, $expected_type) :: {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+@unsafe
+def dhcp::init() -> $[bool] :: {
+    if ipv4::local() !~ 0 :: {
+        return true
+    }
+    if ethernet::init() == false :: {
+        return false
+    }
+    $buffer = heap::alloc(1500)
+    $packet = heap::alloc(300)
+    if $buffer ~ 0 or $packet ~ 0 :: {
+        if $buffer !~ 0 :: {
+            heap::free($buffer)
+        }
+        if $packet !~ 0 :: {
+            heap::free($packet)
+        }
+        return false
+    }
+    ipv4::configure(0, 0, 0, 0)
+    dhcp::build($packet, 1, 0, 0)
+    if udp::send_to(4294967295, 68, 67, $packet, 300) < 0 or dhcp::receive($buffer, 2, 3000) == false :: {
+        heap::free($packet)
+        heap::free($buffer)
+        return false
+    }
+    $offered = $dhcp_offered_ip
+    $server = $dhcp_server_ip
+    dhcp::build($packet, 3, $offered, $server)
+    $accepted = false
+    $attempt = 0
+    while $attempt < 2 and $accepted == false :: {
+        if udp::send_to(4294967295, 68, 67, $packet, 300) >= 0 :: {
+            $accepted = dhcp::receive($buffer, 5, 3000)
+        }
+        $attempt += 1
+    }
+    heap::free($packet)
+    heap::free($buffer)
+    if $accepted == false :: {
+        return false
+    }
+    ipv4::configure($dhcp_offered_ip, $dhcp_subnet, $dhcp_router, $dhcp_dns_server)
+    return true
+}
+
+
+^ DNS A-record resolver over the configured IPv4 DNS server.
+
+$dns_identifier = 19801
+
+@unsafe
+def dns::skip_name($packet $[number], $length $[number], $offset $[number]) -> $[number] :: {
+    while $offset < $length :: {
+        $size = mem::u8($packet + $offset)
+        if $size ~ 0 :: {
+            return $offset + 1
+        }
+        if $size >= 192 :: {
+            if $offset + 1 >= $length :: {
+                return -1
+            }
+            return $offset + 2
+        }
+        if $size > 63 or $offset + $size + 1 >= $length :: {
+            return -1
+        }
+        $offset += $size + 1
+    }
+    return -1
+}
+
+@unsafe
+def dns::build_query($packet_address $[number], $name $[number]) -> $[number] :: {
+    $packet $[raw::Block] >> raw::map(->address:$packet_address, ->length:512)
+    raw::fill(->block:$packet, ->offset:0, ->length:512, ->value:0)
+    raw::store(->block:$packet, ->offset:0, ->type:"u16", ->endian:"big", ->value:$dns_identifier)
+    raw::store(->block:$packet, ->offset:2, ->type:"u16", ->endian:"big", ->value:256)
+    raw::store(->block:$packet, ->offset:4, ->type:"u16", ->endian:"big", ->value:1)
+    $offset = 12
+    $index = 0
+    $label_start = $offset
+    $label_length = 0
+    while mem::u8($name + $index) !~ 0 :: {
+        $character = mem::u8($name + $index)
+        if $character ~ 46 :: {
+            if $label_length ~ 0 or $label_length > 63 :: {
+                return -1
+            }
+            raw::store(->block:$packet, ->offset:$label_start, ->type:"u8", ->value:$label_length)
+            $offset = $label_start + $label_length + 1
+            $label_start = $offset
+            $label_length = 0
+        } else :: {
+            if $label_length >= 63 or $offset >= 480 :: {
+                return -1
+            }
+            raw::store(->block:$packet, ->offset:$label_start + $label_length + 1, ->type:"u8", ->value:$character)
+            $label_length += 1
+        }
+        $index += 1
+    }
+    if $label_length ~ 0 or $offset + $label_length + 5 > 512 :: {
+        return -1
+    }
+    raw::store(->block:$packet, ->offset:$label_start, ->type:"u8", ->value:$label_length)
+    $offset = $label_start + $label_length + 1
+    raw::store(->block:$packet, ->offset:$offset, ->type:"u8", ->value:0)
+    raw::store(->block:$packet, ->offset:$offset + 1, ->type:"u16", ->endian:"big", ->value:1)
+    raw::store(->block:$packet, ->offset:$offset + 3, ->type:"u16", ->endian:"big", ->value:1)
+    return $offset + 5
+}
+
+@unsafe
+def dns::resolve($name $[number], $timeout $[number]) -> $[number] :: {
+    if dhcp::init() == false or ipv4::dns() ~ 0 :: {
+        return 0
+    }
+    $query = heap::alloc(512)
+    $response = heap::alloc(512)
+    if $query ~ 0 or $response ~ 0 :: {
+        if $query !~ 0 :: {
+            heap::free($query)
+        }
+        if $response !~ 0 :: {
+            heap::free($response)
+        }
+        return 0
+    }
+    $query_length = dns::build_query($query, $name)
+    if $query_length < 0 :: {
+        heap::free($query)
+        heap::free($response)
+        return 0
+    }
+    if udp::send_to(ipv4::dns(), 53000, 53, $query, $query_length) < 0 :: {
+        heap::free($query)
+        heap::free($response)
+        return 0
+    }
+    $answer = 0
+    $length = udp::receive(53000, $response, 512, $timeout)
+    if $length >= 12 and udp::source_port() ~ 53 :: {
+        $packet $[raw::Block] >> raw::map(->address:$response, ->length:$length)
+        $flags = raw::load(->block:$packet, ->offset:2, ->type:"u16", ->endian:"big")
+        $questions = raw::load(->block:$packet, ->offset:4, ->type:"u16", ->endian:"big")
+        $answers = raw::load(->block:$packet, ->offset:6, ->type:"u16", ->endian:"big")
+        if raw::load(->block:$packet, ->offset:0, ->type:"u16", ->endian:"big") ~ $dns_identifier and ($flags // 32768) % 2 ~ 1 and $flags % 16 ~ 0 and $questions ~ 1 and $answers > 0 :: {
+            $offset = dns::skip_name($response, $length, 12)
+            if $offset >= 0 and $offset + 4 <= $length :: {
+                $offset += 4
+                $record = 0
+                while $record < $answers and $offset >= 0 and $offset + 10 <= $length :: {
+                    $offset = dns::skip_name($response, $length, $offset)
+                    if $offset < 0 or $offset + 10 > $length :: {
+                        $offset = -1
+                    } else :: {
+                        $kind = raw::load(->block:$packet, ->offset:$offset, ->type:"u16", ->endian:"big")
+                        $class = raw::load(->block:$packet, ->offset:$offset + 2, ->type:"u16", ->endian:"big")
+                        $data_length = raw::load(->block:$packet, ->offset:$offset + 8, ->type:"u16", ->endian:"big")
+                        $offset += 10
+                        if $offset + $data_length > $length :: {
+                            $offset = -1
+                        } else :: {
+                            if $kind ~ 1 and $class ~ 1 and $data_length ~ 4 :: {
+                                $answer = mem::u8($response + $offset) * 16777216 + mem::u8($response + $offset + 1) * 65536 + mem::u8($response + $offset + 2) * 256 + mem::u8($response + $offset + 3)
+                                $record = $answers
+                            } else :: {
+                                $offset += $data_length
+                            }
+                        }
+                    }
+                    $record += 1
+                }
+            }
+        }
+    }
+    heap::free($query)
+    heap::free($response)
+    return $answer
+}
+
+
+^ Single-connection, IPv4 TCP client for FOS's synchronous networking APIs.
+
+$tcp_state = 0
+$tcp_local_port = 0
+$tcp_remote_port = 0
+$tcp_remote_ip = 0
+$tcp_next_sequence = 0
+$tcp_next_ack = 0
+$tcp_last_ack = 0
+$tcp_rx_buffer = 0
+$tcp_rx_length = 0
+$tcp_peer_closed = false
+
+def tcp::connected() -> $[bool] :: {
+    return $tcp_state ~ 2
+}
+
+@unsafe
+def tcp::checksum($source $[number], $destination $[number], $segment $[number], $length $[number]) -> $[number] :: {
+    $sum = ipv4::octet($source, 0) * 256 + ipv4::octet($source, 1)
+    $sum += ipv4::octet($source, 2) * 256 + ipv4::octet($source, 3)
+    $sum += ipv4::octet($destination, 0) * 256 + ipv4::octet($destination, 1)
+    $sum += ipv4::octet($destination, 2) * 256 + ipv4::octet($destination, 3)
+    $sum += 6 + $length
+    $index = 0
+    while $index + 1 < $length :: {
+        $sum += mem::u8($segment + $index) * 256 + mem::u8($segment + $index + 1)
+        $index += 2
+    }
+    if $index < $length :: {
+        $sum += mem::u8($segment + $index) * 256
+    }
+    while $sum > 65535 :: {
+        $sum = ($sum % 65536) + ($sum // 65536)
+    }
+    return 65535 - $sum
+}
+
+@unsafe
+def tcp::send_segment($flags $[number], $payload $[number], $length $[number]) -> $[bool] :: {
+    if $length < 0 or $length > 1200 :: {
+        return false
+    }
+    $segment_length = 20 + $length
+    $segment_address = heap::alloc($segment_length)
+    if $segment_address ~ 0 :: {
+        return false
+    }
+    $segment $[raw::Block] >> raw::map(->address:$segment_address, ->length:$segment_length)
+    raw::fill(->block:$segment, ->offset:0, ->length:$segment_length, ->value:0)
+    raw::store(->block:$segment, ->offset:0, ->type:"u16", ->endian:"big", ->value:$tcp_local_port)
+    raw::store(->block:$segment, ->offset:2, ->type:"u16", ->endian:"big", ->value:$tcp_remote_port)
+    raw::store(->block:$segment, ->offset:4, ->type:"u32", ->endian:"big", ->value:$tcp_next_sequence)
+    raw::store(->block:$segment, ->offset:8, ->type:"u32", ->endian:"big", ->value:$tcp_next_ack)
+    raw::store(->block:$segment, ->offset:12, ->type:"u8", ->value:80)
+    raw::store(->block:$segment, ->offset:13, ->type:"u8", ->value:$flags)
+    raw::store(->block:$segment, ->offset:14, ->type:"u16", ->endian:"big", ->value:32768)
+    if $length > 0 :: {
+        $data $[raw::Block] >> raw::map(->address:$payload, ->length:$length)
+        raw::copy(->from:$data, ->from_offset:0, ->to:$segment, ->to_offset:20, ->length:$length)
+    }
+    $checksum = tcp::checksum(ipv4::local(), $tcp_remote_ip, $segment_address, $segment_length)
+    raw::store(->block:$segment, ->offset:16, ->type:"u16", ->endian:"big", ->value:$checksum)
+    $sent = ipv4::send($tcp_remote_ip, 6, $segment_address, $segment_length)
+    heap::free($segment_address)
+    if $sent < 0 :: {
+        return false
+    }
+    if $length > 0 or $flags % 2 ~ 1 or ($flags // 2) % 2 ~ 1 :: {
+        $tcp_next_sequence = ($tcp_next_sequence + $length + $flags % 2 + ($flags // 2) % 2) % 4294967296
+    }
+    return true
+}
+
+@unsafe
+def tcp::process() -> $[bool] :: {
+    if ipv4::poll() == false or $ip_rx_protocol !~ 6 or $ip_rx_length < 20 :: {
+        return false
+    }
+    $segment = $ip_rx_payload
+    $source_port = mem::u8($segment) * 256 + mem::u8($segment + 1)
+    $destination_port = mem::u8($segment + 2) * 256 + mem::u8($segment + 3)
+    if $ip_rx_source !~ $tcp_remote_ip or $source_port !~ $tcp_remote_port or $destination_port !~ $tcp_local_port :: {
+        return false
+    }
+    $header_length = (mem::u8($segment + 12) // 16) * 4
+    if $header_length < 20 or $header_length > $ip_rx_length or tcp::checksum($ip_rx_source, $ip_rx_destination, $segment, $ip_rx_length) !~ 0 :: {
+        return false
+    }
+    $sequence = mem::u8($segment + 4) * 16777216 + mem::u8($segment + 5) * 65536 + mem::u8($segment + 6) * 256 + mem::u8($segment + 7)
+    $acknowledgment = mem::u8($segment + 8) * 16777216 + mem::u8($segment + 9) * 65536 + mem::u8($segment + 10) * 256 + mem::u8($segment + 11)
+    $flags = mem::u8($segment + 13)
+    $syn = ($flags // 2) % 2
+    $ack = ($flags // 16) % 2
+    $fin = $flags % 2
+    $rst = ($flags // 4) % 2
+    $data_length = $ip_rx_length - $header_length
+    if $rst ~ 1 :: {
+        $tcp_state = 0
+        $tcp_peer_closed = true
+        return true
+    }
+    if $tcp_state ~ 1 and $syn ~ 1 and $ack ~ 1 and $acknowledgment ~ $tcp_next_sequence :: {
+        $tcp_next_ack = ($sequence + 1) % 4294967296
+        $tcp_last_ack = $acknowledgment
+        $tcp_state = 2
+        tcp::send_segment(16, 0, 0)
+        return true
+    }
+    if $tcp_state !~ 2 and $tcp_state !~ 3 :: {
+        return false
+    }
+    if $ack ~ 1 :: {
+        $tcp_last_ack = $acknowledgment
+    }
+    if $sequence ~ $tcp_next_ack :: {
+        if $data_length > 0 and $tcp_rx_length ~ 0 :: {
+            if $data_length > 2048 :: {
+                return false
+            }
+            $tcp_rx_view $[raw::Block] >> raw::map(->address:$tcp_rx_buffer, ->length:2048)
+            $received $[raw::Block] >> raw::map(->address:$segment + $header_length, ->length:$data_length)
+            raw::copy(->from:$received, ->from_offset:0, ->to:$tcp_rx_view, ->to_offset:0, ->length:$data_length)
+            $tcp_rx_length = $data_length
+            $tcp_next_ack = ($tcp_next_ack + $data_length) % 4294967296
+        }
+        if $fin ~ 1 :: {
+            $tcp_next_ack = ($tcp_next_ack + 1) % 4294967296
+            $tcp_peer_closed = true
+            $tcp_state = 3
+        }
+        if $data_length > 0 or $fin ~ 1 :: {
+            tcp::send_segment(16, 0, 0)
+        }
+    } else :: {
+        tcp::send_segment(16, 0, 0)
+    }
+    return true
+}
+
+@unsafe
+def tcp::connect($address $[number], $port $[number], $timeout $[number]) -> $[bool] :: {
+    if dhcp::init() == false or $port < 1 or $port > 65535 or $tcp_state ~ 2 :: {
+        return false
+    }
+    $tcp_remote_ip = $address
+    $tcp_remote_port = $port
+    $tcp_local_port = 49152 + os::ms() % 16384
+    $tcp_next_sequence = os::ms() % 4294967296
+    $tcp_next_ack = 0
+    $tcp_last_ack = $tcp_next_sequence
+    $tcp_rx_length = 0
+    $tcp_peer_closed = false
+    if $tcp_rx_buffer ~ 0 :: {
+        $tcp_rx_buffer = heap::alloc(2048)
+        if $tcp_rx_buffer ~ 0 :: {
+            return false
+        }
+    }
+    $tcp_state = 1
+    if tcp::send_segment(2, 0, 0) == false :: {
+        $tcp_state = 0
+        return false
+    }
+    $deadline = os::ms() + $timeout
+    while os::ms() < $deadline and $tcp_state ~ 1 :: {
+        tcp::process()
+        if $tcp_state ~ 1 :: {
+            asm::pause()
+        }
+    }
+    if $tcp_state !~ 2 :: {
+        $tcp_state = 0
+        return false
+    }
+    return true
+}
+
+@unsafe
+def tcp::write($data $[number], $length $[number], $timeout $[number]) -> $[number] :: {
+    if $tcp_state !~ 2 or $length < 0 or $length > 1200 :: {
+        return -1
+    }
+    $target_ack = ($tcp_next_sequence + $length) % 4294967296
+    if tcp::send_segment(24, $data, $length) == false :: {
+        return -1
+    }
+    $deadline = os::ms() + $timeout
+    while os::ms() < $deadline and $tcp_last_ack !~ $target_ack :: {
+        tcp::process()
+        if $tcp_state ~ 0 :: {
+            return -1
+        }
+        if $tcp_last_ack !~ $target_ack :: {
+            asm::pause()
+        }
+    }
+    if $tcp_last_ack !~ $target_ack :: {
+        return -1
+    }
+    return $length
+}
+
+@unsafe
+def tcp::read($output $[number], $capacity $[number], $timeout $[number]) -> $[number] :: {
+    if ($tcp_state !~ 2 and $tcp_state !~ 3) or $capacity < 1 :: {
+        return -1
+    }
+    if $tcp_rx_length > 0 :: {
+        $length = $tcp_rx_length
+        if $length > $capacity :: {
+            $length = $capacity
+        }
+        if $length > 0 :: {
+            mem::copy($output, $tcp_rx_buffer, $length)
+            if $length < $tcp_rx_length :: {
+                mem::copy($tcp_rx_buffer, $tcp_rx_buffer + $length, $tcp_rx_length - $length)
+            }
+        }
+        $tcp_rx_length -= $length
+        return $length
+    }
+    if $tcp_peer_closed :: {
+        return -1
+    }
+    $deadline = os::ms() + $timeout
+    while os::ms() < $deadline :: {
+        tcp::process()
+        if $tcp_rx_length > 0 :: {
+            $length = $tcp_rx_length
+            if $length > $capacity :: {
+                $length = $capacity
+            }
+            if $length > 0 :: {
+                mem::copy($output, $tcp_rx_buffer, $length)
+                if $length < $tcp_rx_length :: {
+                    mem::copy($tcp_rx_buffer, $tcp_rx_buffer + $length, $tcp_rx_length - $length)
+                }
+            }
+            $tcp_rx_length -= $length
+            return $length
+        }
+        if $tcp_peer_closed :: {
+            return -1
+        }
+        asm::pause()
+    }
+    return 0
+}
+
+@unsafe
+def tcp::close() :: {
+    if $tcp_state ~ 2 :: {
+        tcp::send_segment(17, 0, 0)
+    }
+    $tcp_state = 0
+    $tcp_peer_closed = true
+}
+
+
+^ Synchronous HTTP/1.0 fetch over Fabric DNS, IPv4 and TCP.
+
+@unsafe
+def http::append($destination $[number], $offset $[number], $capacity $[number], $source $[number]) -> $[number] :: {
+    $index = 0
+    while mem::u8($source + $index) !~ 0 and $offset + $index + 1 < $capacity :: {
+        mem::put8($destination + $offset + $index, mem::u8($source + $index))
+        $index += 1
+    }
+    if mem::u8($source + $index) !~ 0 :: {
+        return -1
+    }
+    mem::put8($destination + $offset + $index, 0)
+    return $offset + $index
+}
+
+@unsafe
+def http::parse_ipv4($host $[number]) -> $[number] :: {
+    $address = 0
+    $index = 0
+    $octet = 0
+    $digits = 0
+    $parts = 0
+    while mem::u8($host + $index) !~ 0 :: {
+        $character = mem::u8($host + $index)
+        if $character >= 48 and $character <= 57 :: {
+            $octet = $octet * 10 + $character - 48
+            $digits += 1
+            if $octet > 255 or $digits > 3 :: {
+                return 0
+            }
+        } else if ($character ~ 46 or $character ~ 0) and $digits > 0 :: {
+            $address = $address * 256 + $octet
+            $parts += 1
+            $octet = 0
+            $digits = 0
+        } else :: {
+            return 0
+        }
+        $index += 1
+    }
+    if $digits > 0 :: {
+        $address = $address * 256 + $octet
+        $parts += 1
+    }
+    if $parts ~ 4 :: {
+        return $address
+    }
+    return 0
+}
+
+@unsafe
+def http::body_offset($response $[number], $length $[number]) -> $[number] :: {
+    $index = 0
+    while $index + 3 < $length :: {
+        if mem::u8($response + $index) ~ 13 and mem::u8($response + $index + 1) ~ 10 and mem::u8($response + $index + 2) ~ 13 and mem::u8($response + $index + 3) ~ 10 :: {
+            return $index + 4
+        }
+        $index += 1
+    }
+    return -1
+}
+
+@unsafe
+def http::get($host $[number], $path $[number], $port $[number], $output $[number], $capacity $[number]) -> $[number] :: {
+    if $port < 1 or $port > 65535 or $capacity < 2 :: {
+        return -1
+    }
+    $address = http::parse_ipv4($host)
+    if $address ~ 0 :: {
+        $address = dns::resolve($host, 5000)
+    }
+    if $address ~ 0 or tcp::connect($address, $port, 5000) == false :: {
+        return -1
+    }
+    $request = heap::alloc(1200)
+    if $request ~ 0 :: {
+        tcp::close()
+        return -1
+    }
+    mem::fill($request, 0, 1200)
+    $offset = http::append($request, 0, 1200, cs::z(raw::static(->text:"GET \u{0}")))
+    if $offset >= 0 :: {
+        $offset = http::append($request, $offset, 1200, $path)
+    }
+    if $offset >= 0 :: {
+        $offset = http::append($request, $offset, 1200, cs::z(raw::static(->text:" HTTP/1.0\r\nHost: \u{0}")))
+    }
+    if $offset >= 0 :: {
+        $offset = http::append($request, $offset, 1200, $host)
+    }
+    if $offset >= 0 and $port !~ 80 :: {
+        $port_text = heap::alloc(8)
+        if $port_text ~ 0 :: {
+            $offset = -1
+        } else :: {
+            $port_address $[raw::Block] >> raw::map(->address:$port_text, ->length:8)
+            $digit_count = 0
+            $value = $port
+            while $value > 0 :: {
+                raw::store(->block:$port_address, ->offset:$digit_count, ->type:"u8", ->value:48 + $value % 10)
+                $value = $value // 10
+                $digit_count += 1
+            }
+            $i = 0
+            while $i < $digit_count // 2 :: {
+                $left = mem::u8($port_text + $i)
+                $right = mem::u8($port_text + $digit_count - 1 - $i)
+                mem::put8($port_text + $i, $right)
+                mem::put8($port_text + $digit_count - 1 - $i, $left)
+                $i += 1
+            }
+            mem::put8($port_text + $digit_count, 0)
+            $offset = http::append($request, $offset, 1200, cs::z(raw::static(->text:":\u{0}")))
+            if $offset >= 0 :: {
+                $offset = http::append($request, $offset, 1200, $port_text)
+            }
+            heap::free($port_text)
+        }
+    }
+    if $offset >= 0 :: {
+        $offset = http::append($request, $offset, 1200, cs::z(raw::static(->text:"\r\nConnection: close\r\nUser-Agent: FOS-Fabric/0.6\r\n\r\n\u{0}")))
+    }
+    if $offset < 0 or tcp::write($request, $offset, 5000) !~ $offset :: {
+        heap::free($request)
+        tcp::close()
+        return -1
+    }
+    heap::free($request)
+    $received = 0
+    $keep_reading = true
+    while $received + 1 < $capacity and $keep_reading :: {
+        $count = tcp::read($output + $received, $capacity - $received - 1, 4000)
+        if $count < 0 or $count ~ 0 :: {
+            $keep_reading = false
+        } else :: {
+            $received += $count
+        }
+    }
+    mem::put8($output + $received, 0)
+    tcp::close()
+    return $received
 }
 
 
@@ -1462,6 +2664,10 @@ def fos::app_term_command($command $[raw::Block]) -> $[number] :: {
     $candidate $[raw::Block] >> raw::static(->text:"firefox\u{0}")
     if fos::strcmp($command, $candidate) == 0 :: {
         return 22
+    }
+    $candidate $[raw::Block] >> raw::static(->text:"fetch\u{0}")
+    if fos::strcmp($command, $candidate) == 0 :: {
+        return 23
     }
     return 0
 }
@@ -3574,6 +4780,7 @@ def app::term_color($c $[number]) -> $[number] :: {
 def app::cmd_help() :: {
     app::tprint(0, cs::z(raw::static(->text:"help clear echo uname info uptime date cpu mem ls theme accent\u{0}")))
     app::tprint(0, cs::z(raw::static(->text:"wallpaper open reboot poweroff panic\u{0}")))
+    app::tprint(0, cs::z(raw::static(->text:"network fetch http://host/path (HTTP only)\u{0}")))
     app::tprint(0, cs::z(raw::static(->text:"sudo whoami brew network firefox\u{0}")))
     app::tprint(2, cs::z(raw::static(->text:"theme light|dark   accent blue|teal|green|orange|red|purple\u{0}")))
     app::tprint(2, cs::z(raw::static(->text:"open terminal|files|monitor|tasks|settings|about\u{0}")))
@@ -3705,16 +4912,128 @@ def app::argument_is($arg $[number], $text $[raw::Block]) -> $[bool] :: {
     return fos::strcmp($view, $text) == 0
 }
 
+def app::print_ipv4($address $[number]) :: {
+    $index = 0
+    while $index < 4 :: {
+        if $index > 0 :: {
+            txt::char(46)
+        }
+        txt::int(ipv4::octet($address, $index))
+        $index += 1
+    }
+}
+
 def app::cmd_network() :: {
-    $online = net::init()
+    $online = dhcp::init()
     app::begin()
     txt::add(raw::static(->text:"network: "))
     if $online :: {
-        txt::add(raw::static(->text:"virtio-net online; raw Ethernet ready"))
+        txt::add(raw::static(->text:"IPv4 "))
+        app::print_ipv4(ipv4::local())
+        txt::add(raw::static(->text:" gateway "))
+        app::print_ipv4(ipv4::gateway())
+        txt::add(raw::static(->text:" DNS "))
+        app::print_ipv4(ipv4::dns())
     } else :: {
-        txt::add(raw::static(->text:"no compatible virtio-net device or queue initialization failed"))
+        txt::add(raw::static(->text:"virtio-net or DHCP initialization failed"))
     }
     app::say(1)
+}
+
+@unsafe
+def app::cmd_fetch($url $[number]) :: {
+    if cs::starts($url, cs::z(raw::static(->text:"http://\u{0}"))) == false :: {
+        app::tprint(3, cs::z(raw::static(->text:"usage: fetch http://host[:port]/path (HTTPS is unsupported)\u{0}")))
+        return
+    }
+    $start = $url + 7
+    $host_length = 0
+    $port = 80
+    while mem::u8($start + $host_length) !~ 0 and mem::u8($start + $host_length) !~ 47 and mem::u8($start + $host_length) !~ 58 :: {
+        $host_length += 1
+    }
+    if $host_length < 1 or $host_length > 127 :: {
+        app::tprint(3, cs::z(raw::static(->text:"fetch: invalid or oversized host\u{0}")))
+        return
+    }
+    $host = mem::new($host_length + 1)
+    if $host ~ 0 :: {
+        app::tprint(3, cs::z(raw::static(->text:"fetch: out of memory\u{0}")))
+        return
+    }
+    $i = 0
+    while $i < $host_length :: {
+        mem::put8($host + $i, mem::u8($start + $i))
+        $i += 1
+    }
+    mem::put8($host + $host_length, 0)
+    $path = $start + $host_length
+    if mem::u8($path) ~ 58 :: {
+        $path += 1
+        $port = 0
+        $digits = 0
+        while mem::u8($path) >= 48 and mem::u8($path) <= 57 and $port <= 65535 :: {
+            $port = $port * 10 + mem::u8($path) - 48
+            $digits += 1
+            $path += 1
+        }
+        if $digits ~ 0 or ($port < 1 or $port > 65535) :: {
+            heap::free($host)
+            app::tprint(3, cs::z(raw::static(->text:"fetch: invalid port\u{0}")))
+            return
+        }
+    }
+    if mem::u8($path) ~ 0 :: {
+        $path = cs::z(raw::static(->text:"/\u{0}"))
+    } else if mem::u8($path) !~ 47 :: {
+        heap::free($host)
+        app::tprint(3, cs::z(raw::static(->text:"fetch: malformed URL path\u{0}")))
+        return
+    }
+    $response = heap::alloc(8192)
+    if $response ~ 0 :: {
+        heap::free($host)
+        app::tprint(3, cs::z(raw::static(->text:"fetch: out of memory\u{0}")))
+        return
+    }
+    $length = http::get($host, $path, $port, $response, 8192)
+    heap::free($host)
+    if $length < 0 :: {
+        heap::free($response)
+        app::tprint(3, cs::z(raw::static(->text:"fetch: DNS, connect, or HTTP request failed\u{0}")))
+        return
+    }
+    $body = http::body_offset($response, $length)
+    app::begin()
+    txt::add(raw::static(->text:"HTTP response: "))
+    txt::int($length)
+    txt::add(raw::static(->text:" bytes; body follows"))
+    app::say(0)
+    if $body < 0 :: {
+        app::tprint(3, cs::z(raw::static(->text:"fetch: response headers were incomplete\u{0}")))
+        heap::free($response)
+        return
+    }
+    $shown = 0
+    while $body + $shown < $length and $shown < 4096 :: {
+        app::begin()
+        $line = 0
+        while $line < 112 and $body + $shown < $length :: {
+            $character = mem::u8($response + $body + $shown)
+            if $character ~ 10 or $character ~ 13 :: {
+                $shown += 1
+            } else :: {
+                txt::char($character)
+                $shown += 1
+                $line += 1
+            }
+        }
+        app::say(0)
+    }
+    if $body + $shown < $length :: {
+        app::tprint(0, cs::z(raw::static(->text:"... body output truncated at 4096 bytes\u{0}")))
+    }
+    heap::free($response)
 }
 
 @unsafe
@@ -3890,6 +5209,8 @@ def app::term_exec($command $[number]) :: {
         } else :: {
             app::tprint(3, cs::z(raw::static(->text:"Firefox is not installed; run: brew install firefox\u{0}")))
         }
+    } else if $operation ~ 23 :: {
+        app::cmd_fetch($arg)
     } else :: {
         app::begin()
         txt::str($command)

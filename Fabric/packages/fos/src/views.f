@@ -274,6 +274,7 @@ def app::term_color($c $[number]) -> $[number] :: {
 def app::cmd_help() :: {
     app::tprint(0, cs::z(raw::static(->text:"help clear echo uname info uptime date cpu mem ls theme accent\u{0}")))
     app::tprint(0, cs::z(raw::static(->text:"wallpaper open reboot poweroff panic\u{0}")))
+    app::tprint(0, cs::z(raw::static(->text:"network fetch http://host/path (HTTP only)\u{0}")))
     app::tprint(0, cs::z(raw::static(->text:"sudo whoami brew network firefox\u{0}")))
     app::tprint(2, cs::z(raw::static(->text:"theme light|dark   accent blue|teal|green|orange|red|purple\u{0}")))
     app::tprint(2, cs::z(raw::static(->text:"open terminal|files|monitor|tasks|settings|about\u{0}")))
@@ -405,16 +406,128 @@ def app::argument_is($arg $[number], $text $[raw::Block]) -> $[bool] :: {
     return fos::strcmp($view, $text) == 0
 }
 
+def app::print_ipv4($address $[number]) :: {
+    $index = 0
+    while $index < 4 :: {
+        if $index > 0 :: {
+            txt::char(46)
+        }
+        txt::int(ipv4::octet($address, $index))
+        $index += 1
+    }
+}
+
 def app::cmd_network() :: {
-    $online = net::init()
+    $online = dhcp::init()
     app::begin()
     txt::add(raw::static(->text:"network: "))
     if $online :: {
-        txt::add(raw::static(->text:"virtio-net online; raw Ethernet ready"))
+        txt::add(raw::static(->text:"IPv4 "))
+        app::print_ipv4(ipv4::local())
+        txt::add(raw::static(->text:" gateway "))
+        app::print_ipv4(ipv4::gateway())
+        txt::add(raw::static(->text:" DNS "))
+        app::print_ipv4(ipv4::dns())
     } else :: {
-        txt::add(raw::static(->text:"no compatible virtio-net device or queue initialization failed"))
+        txt::add(raw::static(->text:"virtio-net or DHCP initialization failed"))
     }
     app::say(1)
+}
+
+@unsafe
+def app::cmd_fetch($url $[number]) :: {
+    if cs::starts($url, cs::z(raw::static(->text:"http://\u{0}"))) == false :: {
+        app::tprint(3, cs::z(raw::static(->text:"usage: fetch http://host[:port]/path (HTTPS is unsupported)\u{0}")))
+        return
+    }
+    $start = $url + 7
+    $host_length = 0
+    $port = 80
+    while mem::u8($start + $host_length) !~ 0 and mem::u8($start + $host_length) !~ 47 and mem::u8($start + $host_length) !~ 58 :: {
+        $host_length += 1
+    }
+    if $host_length < 1 or $host_length > 127 :: {
+        app::tprint(3, cs::z(raw::static(->text:"fetch: invalid or oversized host\u{0}")))
+        return
+    }
+    $host = mem::new($host_length + 1)
+    if $host ~ 0 :: {
+        app::tprint(3, cs::z(raw::static(->text:"fetch: out of memory\u{0}")))
+        return
+    }
+    $i = 0
+    while $i < $host_length :: {
+        mem::put8($host + $i, mem::u8($start + $i))
+        $i += 1
+    }
+    mem::put8($host + $host_length, 0)
+    $path = $start + $host_length
+    if mem::u8($path) ~ 58 :: {
+        $path += 1
+        $port = 0
+        $digits = 0
+        while mem::u8($path) >= 48 and mem::u8($path) <= 57 and $port <= 65535 :: {
+            $port = $port * 10 + mem::u8($path) - 48
+            $digits += 1
+            $path += 1
+        }
+        if $digits ~ 0 or ($port < 1 or $port > 65535) :: {
+            heap::free($host)
+            app::tprint(3, cs::z(raw::static(->text:"fetch: invalid port\u{0}")))
+            return
+        }
+    }
+    if mem::u8($path) ~ 0 :: {
+        $path = cs::z(raw::static(->text:"/\u{0}"))
+    } else if mem::u8($path) !~ 47 :: {
+        heap::free($host)
+        app::tprint(3, cs::z(raw::static(->text:"fetch: malformed URL path\u{0}")))
+        return
+    }
+    $response = heap::alloc(8192)
+    if $response ~ 0 :: {
+        heap::free($host)
+        app::tprint(3, cs::z(raw::static(->text:"fetch: out of memory\u{0}")))
+        return
+    }
+    $length = http::get($host, $path, $port, $response, 8192)
+    heap::free($host)
+    if $length < 0 :: {
+        heap::free($response)
+        app::tprint(3, cs::z(raw::static(->text:"fetch: DNS, connect, or HTTP request failed\u{0}")))
+        return
+    }
+    $body = http::body_offset($response, $length)
+    app::begin()
+    txt::add(raw::static(->text:"HTTP response: "))
+    txt::int($length)
+    txt::add(raw::static(->text:" bytes; body follows"))
+    app::say(0)
+    if $body < 0 :: {
+        app::tprint(3, cs::z(raw::static(->text:"fetch: response headers were incomplete\u{0}")))
+        heap::free($response)
+        return
+    }
+    $shown = 0
+    while $body + $shown < $length and $shown < 4096 :: {
+        app::begin()
+        $line = 0
+        while $line < 112 and $body + $shown < $length :: {
+            $character = mem::u8($response + $body + $shown)
+            if $character ~ 10 or $character ~ 13 :: {
+                $shown += 1
+            } else :: {
+                txt::char($character)
+                $shown += 1
+                $line += 1
+            }
+        }
+        app::say(0)
+    }
+    if $body + $shown < $length :: {
+        app::tprint(0, cs::z(raw::static(->text:"... body output truncated at 4096 bytes\u{0}")))
+    }
+    heap::free($response)
 }
 
 @unsafe
@@ -590,6 +703,8 @@ def app::term_exec($command $[number]) :: {
         } else :: {
             app::tprint(3, cs::z(raw::static(->text:"Firefox is not installed; run: brew install firefox\u{0}")))
         }
+    } else if $operation ~ 23 :: {
+        app::cmd_fetch($arg)
     } else :: {
         app::begin()
         txt::str($command)

@@ -313,6 +313,10 @@ def fos::app_term_command($command $[raw::Block]) -> $[number] :: {
     if fos::strcmp($command, $candidate) == 0 :: {
         return 22
     }
+    $candidate $[raw::Block] >> raw::static(->text:"fetch\u{0}")
+    if fos::strcmp($command, $candidate) == 0 :: {
+        return 23
+    }
     return 0
 }
 

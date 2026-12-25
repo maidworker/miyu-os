@@ -1,5 +1,5 @@
-^ Bare-metal PCI and legacy virtio-net transport. This module moves raw Ethernet
-^ frames; protocol layers such as ARP, IPv4, UDP and TCP belong above this API.
+^ Bare-metal PCI discovery and legacy virtio-net transport for the Fabric
+^ Ethernet, IPv4 and transport modules layered above this device interface.
 
 $net_ready = false
 $net_attempted = false
