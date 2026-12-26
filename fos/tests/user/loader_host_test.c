@@ -38,9 +38,35 @@ uint64_t fos_vmm_user_translate(uint64_t root, uint64_t va, int write_access) {
 uint64_t fos_timer_ticks(void) { return 0; }
 int fos_vmm_switch_space(uint64_t root) { return root != 0; }
 void fos_tss_set_rsp0(uint64_t top) { (void)top; }
+uint64_t fos_cpu_xsave_mask(void) { return 0; }
+size_t fos_cpu_xsave_size(void) { return 512; }
 void *fos_stack_top(void) { return (void *)0x800000; }
-void fos_user_enter(uint64_t entry, uint64_t stack) { (void)entry; (void)stack; }
+static unsigned simulated_switches;
+static int scheduler_sim_error;
 void fos_user_exit_trampoline(void) {}
+void fos_user_start(uint64_t *frame) {
+    uint64_t *current = fos_process_schedule(frame, 1); /* timer preemption */
+    if (!current || current == frame) { scheduler_sim_error = 1; return; }
+    ++simulated_switches;
+    for (unsigned step = 0; step < 16; ++step) {
+        current[14] = 39; /* getpid */
+        fos_process_syscall(current);
+        uint64_t pid = current[14];
+        current[14] = 60; /* exit with PID as the test status */
+        current[9] = pid;
+        fos_process_syscall(current);
+        uint64_t *next = fos_process_schedule(current, 0);
+        if (!next) { scheduler_sim_error = 1; return; }
+        if (next[17] == (uint64_t)(uintptr_t)fos_user_exit_trampoline) {
+            if (next[18] != 0x08) scheduler_sim_error = 1;
+            return;
+        }
+        if (next == current) { scheduler_sim_error = 1; return; }
+        ++simulated_switches;
+        current = next;
+    }
+    scheduler_sim_error = 1;
+}
 uint64_t fos_user_resume_rsp;
 
 int main(int argc, char **argv) {
@@ -68,7 +94,13 @@ int main(int argc, char **argv) {
         uint64_t physical = fos_vmm_user_translate(p.cr3, 0x40001380ull, 0);
         if (!physical || *(uint64_t *)(uintptr_t)physical != 0x40001234ull) return 10;
     }
-    printf("ELF loader host test: PASS (%u mappings, entry 0x%llx)\n", maps, (unsigned long long)p.entry);
+    int pid2 = fos_process_spawn_elf(image, (size_t)length);
+    int pid3 = fos_process_spawn_elf(image, (size_t)length);
+    if (pid2 != 2 || pid3 != 3) return 11; /* multiple independent process images can be queued */
+    int run_status = fos_process_run_elf_bytes(image, (size_t)length);
+    if (run_status != 4 || scheduler_sim_error || simulated_switches < 3) return 12;
+    printf("ELF loader + scheduler host test: PASS (%u mappings, entry 0x%llx; queued pids %d,%d; preemptive switches %u)\n",
+           maps, (unsigned long long)p.entry, pid2, pid3, simulated_switches);
     free(image);
     return 0;
 }

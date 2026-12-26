@@ -90,7 +90,7 @@ fos_irq_common:
     movq %r12, %rsi
     andq $-16, %rsp
     call fos_irq_dispatch
-    movq %r12, %rsp
+    movq %rax, %rsp
     popq %r15
     popq %r14
     popq %r13

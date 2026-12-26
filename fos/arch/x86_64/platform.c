@@ -145,6 +145,7 @@ int fos_mouse_read(void);
 
 static FosApi api;
 _Static_assert(offsetof(FosApi, process_run_elf) == 144, "Fabric os::run_elf ABI offset changed");
+_Static_assert(offsetof(FosApi, process_spawn_elf) == 152, "Fabric os::spawn_elf ABI offset changed");
 
 static void desktop_entry(void) { fos_payload_entry()(&api); }
 
@@ -165,7 +166,8 @@ double fos_desktop_run(double address, double pitch, double width, double height
     api = (FosApi){
         FOS_API_VERSION, fos_ms, fos_timer_ticks, fos_keyboard_read, fos_mouse_read, fos_idle, fos_rtc,
         fos_reboot, fos_poweroff, fos_crash, fos_module_count, fos_module_at, fos_module_find,
-        fos_sysinfo, fos_display_size, fos_display_blit, fos_heap_base(), fos_heap_bytes(), fos_process_run_elf_api
+        fos_sysinfo, fos_display_size, fos_display_blit, fos_heap_base(), fos_heap_bytes(), fos_process_run_elf_api,
+        fos_process_spawn_elf_api
     };
     fos_run_on_stack(desktop_entry, fos_stack_top());
     return 0.0;

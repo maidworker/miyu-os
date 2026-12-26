@@ -51,6 +51,12 @@ def call::run_elf($target $[number], $image $[number], $size $[number]) -> $[num
     return -1
 }
 
+@indirect
+@abi("ptr,u64->i32")
+def call::spawn_elf($target $[number], $image $[number], $size $[number]) -> $[number] :: {
+    return -1
+}
+
 def os::ms() -> $[number] :: {
     return call::long(mem::u64($g_api + 8))
 }
@@ -122,7 +128,7 @@ def os::panic($code $[number], $function $[number], $counter $[number]) :: {
 @abi("ptr->")
 def os::entry($api $[number]) :: {
     $g_api = $api
-    if mem::u32($api) !~ 1 :: {
+    if mem::u32($api) !~ 2 :: {
         return
     }
     heap::init(mem::u64($api + 128), mem::u64($api + 136))
@@ -132,4 +138,9 @@ def os::entry($api $[number]) :: {
 ^ Run a static ELF64 image through the kernel's ring-3 loader.
 def os::run_elf($image $[number], $size $[number]) -> $[number] :: {
     return call::run_elf(mem::u64($g_api + 144), $image, $size)
+}
+
+^ Queue an ELF64 image as a runnable user process. It is scheduled when os::run_elf starts the process set.
+def os::spawn_elf($image $[number], $size $[number]) -> $[number] :: {
+    return call::spawn_elf(mem::u64($g_api + 152), $image, $size)
 }

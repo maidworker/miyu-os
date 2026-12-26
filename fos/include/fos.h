@@ -58,6 +58,7 @@ typedef struct {
     void *heap_base;
     uint64_t heap_size;
     int (*process_run_elf)(const void *, size_t);
+    int (*process_spawn_elf)(const void *, size_t);
 } FosApi;
 
 typedef struct {

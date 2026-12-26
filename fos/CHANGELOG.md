@@ -79,3 +79,15 @@
   the exited process address space and kernel stack on normal termination.
 - This does not add preemptive scheduling, multiple concurrent processes, dynamic linking,
   POSIX threads, or Firefox compatibility. Loader failure-path rollback remains future work.
+
+
+## Unreleased — preemptive process scheduling
+
+- Added a PIT-driven round-robin scheduler for up to 16 ring-3 processes.
+- Added per-process saved interrupt frames and CR3/TSS stack switching.
+- Preserved x87/SSE state with FXSAVE/FXRSTOR and enabled x87/SSE/AVX XSAVE state when supported.
+- Added process queueing through the kernel API and Fabric `spawn` command; `run` starts queued processes.
+- Wired timer preemption, `sched_yield`, process exit, and user-mode faults into scheduling.
+- Reclaims exited address spaces and kernel stacks after returning to the kernel continuation.
+- Updated the userland API version check to match the kernel API version (2).
+- Added host coverage that queues multiple independent ELF process images.

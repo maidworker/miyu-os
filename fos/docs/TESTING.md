@@ -51,11 +51,11 @@ the same image, and confirm the files are restored. Also test no-disk, full-disk
 flush-unsupported and interrupted-write cases.
 
 
-## Security and ring-3 prototype checks — static/host verified, QEMU pending
+## Scheduler and ring-3 process checks — host verified, QEMU pending
 
-- GCC host compile with `-Wall -Wextra -Werror` passes for all kernel C files, including the process loader and interrupt path.
+- GCC host compile with `-Wall -Wextra -Werror` passes for all kernel C translation units, including CPU, paging, process and interrupt code.
 - GNU assembler compiles `interrupts.S`, `start.S` and `user.S`.
+- `tests/user/test-loader-host.sh` validates static ELF and self-contained PIE mappings, queues multiple process images, and simulates round-robin timer preemption, PID lookup, exit and final kernel-continuation selection. This is a C-level host simulation; it does not execute real `iretq` transitions or hardware timer interrupts.
 - `python3 tools/security/test_repo_sign.py` passes: valid Ed25519 catalog/package signatures verify and a modified catalog is rejected.
 - `python3 tests/security/test_fail_closed.py` passes: the package manager does not search remote catalogs and tap/update paths cannot fetch unsigned content.
-- `tests/user/test-loader-host.sh` builds a static ELF64 smoke executable and validates the ELF loader's user, executable and NX stack mappings using host stubs.
-- The real Fabric compiler build, kernel link, QEMU ring-3 transition, syscall exit, user-fault isolation, TLS handshake, X.509 validation and remote catalog verification have not been run in this environment. See `docs/SECURITY-STATUS.md` for incomplete features and security restrictions.
+- The real Fabric compiler build, kernel link, QEMU ring-3 transition, timer-driven stack/CR3 switch, syscall exit, user-fault isolation, TLS handshake, X.509 validation and remote catalog verification have not been run in this environment. See `docs/SECURITY-STATUS.md` for incomplete features and security restrictions.

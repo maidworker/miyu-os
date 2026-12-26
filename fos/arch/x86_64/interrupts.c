@@ -167,15 +167,15 @@ static void queue_byte(volatile uint8_t *queue, volatile uint32_t *head,
     *head = next;
 }
 
-void fos_irq_dispatch(uint64_t vector, uint64_t *frame) {
+uint64_t *fos_irq_dispatch(uint64_t vector, uint64_t *frame) {
     if (vector == 128) {
         fos_process_syscall(frame);
-        return;
+        return fos_process_schedule(frame, 0);
     }
     if (vector < 32) {
         if (frame && (frame[18] & 3ull) == 3ull) {
             fos_process_fault(vector, frame);
-            return;
+            return fos_process_schedule(frame, 0);
         }
         fos_last_exception_vector = vector;
         fos_last_exception_error = frame[16];
@@ -195,6 +195,8 @@ void fos_irq_dispatch(uint64_t vector, uint64_t *frame) {
     }
     if (vector >= 40) outb(0xa0, 0x20);
     outb(0x20, 0x20);
+    if (vector == 32) return fos_process_schedule(frame, 1);
+    return frame;
 }
 
 int fos_keyboard_read(void) {

@@ -15,6 +15,8 @@ static uint64_t gdt[7] __attribute__((aligned(16)));
 static struct tss tss __attribute__((aligned(16)));
 static uint8_t ist_stacks[3][IST_SIZE] __attribute__((aligned(16)));
 static uint64_t tsc_khz, tsc_base;
+static uint64_t xsave_mask;
+static size_t xsave_size = 512;
 static char cpu_vendor[13], cpu_brand[49];
 static uint32_t cpu_features;
 uint64_t fos_mapped_high_kib;
@@ -122,6 +124,26 @@ void fos_cpu_init(void) {
     __asm__ volatile("mov %%cr4, %0" : "=r"(cr4));
     cr4 |= (1ull << 9) | (1ull << 10);
     __asm__ volatile("mov %0, %%cr4" :: "r"(cr4));
+
+    /* Enable x87/SSE/AVX extended state when the processor supports XSAVE.
+       AVX-512 and supervisor-managed state are intentionally not enabled. */
+    uint32_t a, b, c, d;
+    cpuid(1, 0, &a, &b, &c, &d);
+    uint32_t leaf1_ecx = c;
+    if (leaf1_ecx & (1u << 26)) {
+        cr4 |= 1ull << 18; /* CR4.OSXSAVE */
+        __asm__ volatile("mov %0, %%cr4" :: "r"(cr4));
+        cpuid(0x0d, 0, &a, &b, &c, &d);
+        uint64_t supported = ((uint64_t)d << 32) | a;
+        uint64_t requested = 3ull | ((leaf1_ecx & (1u << 28)) ? 4ull : 0ull);
+        requested &= supported;
+        if ((requested & 3ull) == 3ull) {
+            uint32_t lo = (uint32_t)requested, hi = (uint32_t)(requested >> 32);
+            __asm__ volatile("xsetbv" :: "c"(0), "a"(lo), "d"(hi) : "memory");
+            cpuid(0x0d, 0, &a, &b, &c, &d);
+            if (b >= 512 && b <= 1024) { xsave_mask = requested; xsave_size = b; }
+        }
+    }
     if (cpu_features & CPU_PAT) {
         uint64_t pat = rdmsr(0x277);
         pat = (pat & ~(0xffull << 8)) | (0x01ull << 8);
@@ -187,6 +209,9 @@ uint64_t fos_ms(void) {
     if (tsc_khz) return (rdtsc() - tsc_base) / tsc_khz;
     return fos_timer_ticks() * 10;
 }
+
+uint64_t fos_cpu_xsave_mask(void) { return xsave_mask; }
+size_t fos_cpu_xsave_size(void) { return xsave_size; }
 
 void fos_cpu_info(FosSysInfo *s) {
     memcpy(s->vendor, cpu_vendor, sizeof s->vendor);

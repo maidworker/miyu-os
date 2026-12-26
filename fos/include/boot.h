@@ -21,6 +21,8 @@ uint64_t fos_ram_kib(void);
 uint64_t fos_ram_above_4g_kib(void);
 
 void fos_cpu_init(void);
+uint64_t fos_cpu_xsave_mask(void);
+size_t fos_cpu_xsave_size(void);
 void fos_tss_set_rsp0(uint64_t stack_top);
 int fos_entropy_get(void *output, size_t length);
 void fos_cpu_info(FosSysInfo *s);

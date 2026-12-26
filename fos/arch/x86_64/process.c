@@ -35,6 +35,7 @@
 #define EINVAL 22
 #define EIO 5
 #define MAX_WRITE 4096u
+#define MAX_PROCESSES 16u
 
 struct __attribute__((packed)) elf64_ehdr {
     unsigned char ident[16];
@@ -52,11 +53,18 @@ struct __attribute__((packed)) elf64_dyn { int64_t tag; uint64_t value; };
 struct __attribute__((packed)) elf64_rela { uint64_t offset, info; int64_t addend; };
 struct FosTimespec { int64_t seconds, nanoseconds; };
 
-static FosProcess active_process;
+static FosProcess process_table[MAX_PROCESSES];
+static FosProcess *active_process;
 static uint64_t next_pid = 1;
-extern void fos_user_enter(uint64_t entry, uint64_t user_stack);
+static uint64_t kernel_root;
+static int current_slot = -1;
+static int scheduler_started;
+static int reschedule_requested;
+static uint64_t scheduler_return_stack;
+static uint8_t kernel_fp_state[1024] __attribute__((aligned(64)));
+static uint64_t fp_state_mask;
+extern void fos_user_start(uint64_t *frame);
 extern void fos_user_exit_trampoline(void);
-extern uint64_t fos_user_resume_rsp;
 
 static int range_ok(uint64_t start, uint64_t length, uint64_t limit) {
     return length <= limit && start <= limit - length;
@@ -98,6 +106,34 @@ static int copy_user_out(uint64_t root, uint64_t dst, const void *src, size_t le
 }
 static void debug_putc(char c) {
     __asm__ volatile("outb %0, $0xe9" :: "a"((uint8_t)c));
+}
+
+static void fp_state_save(void *state) {
+    if (fp_state_mask) {
+        uint32_t lo = (uint32_t)fp_state_mask, hi = (uint32_t)(fp_state_mask >> 32);
+        __asm__ volatile("xsave64 (%0)" :: "r"(state), "a"(lo), "d"(hi) : "memory");
+    } else {
+        __asm__ volatile("fxsave64 (%0)" :: "r"(state) : "memory");
+    }
+}
+
+static void fp_state_restore(const void *state) {
+    if (fp_state_mask) {
+        uint32_t lo = (uint32_t)fp_state_mask, hi = (uint32_t)(fp_state_mask >> 32);
+        __asm__ volatile("xrstor64 (%0)" :: "r"(state), "a"(lo), "d"(hi) : "memory");
+    } else {
+        __asm__ volatile("fxrstor64 (%0)" :: "r"(state) : "memory");
+    }
+}
+
+static void fp_state_initialize(void *state) {
+    uint8_t saved[1024] __attribute__((aligned(64)));
+    memset(state, 0, 1024);
+    fp_state_save(saved);
+    uint32_t mxcsr = 0x1f80;
+    __asm__ volatile("fninit\n\tldmxcsr %0" :: "m"(mxcsr) : "memory");
+    fp_state_save(state);
+    fp_state_restore(saved);
 }
 
 /* Supports static ET_EXEC and self-contained PIE (ET_DYN) using RELATIVE
@@ -201,25 +237,104 @@ int fos_process_load_elf(const void *image, size_t size, FosProcess *out) {
     uint64_t kernel_base = (uint64_t)(uintptr_t)kernel_stack;
 
     memset(out, 0, sizeof(*out));
+    fp_state_initialize(out->fp_state);
     out->cr3 = root;
     out->entry = eh->entry + bias;
     out->user_stack = USER_STACK_BASE + (uint64_t)USER_STACK_PAGES * PAGE - 16;
+    out->kernel_stack_base = kernel_base;
     out->kernel_stack_top = kernel_base + (uint64_t)KERNEL_STACK_PAGES * PAGE;
     out->pid = next_pid++;
     out->state = 1;
     return 1;
 }
 
+static int find_next_runnable(int from) {
+    for (unsigned step = 1; step <= MAX_PROCESSES; ++step) {
+        unsigned index = (unsigned)(from + (int)step + (int)MAX_PROCESSES) % MAX_PROCESSES;
+        if (process_table[index].state == 1 && process_table[index].saved_frame)
+            return (int)index;
+    }
+    return -1;
+}
+
+int fos_process_spawn_elf(const void *image, size_t size) {
+    if (scheduler_started) return -1;
+    unsigned slot;
+    for (slot = 0; slot < MAX_PROCESSES; ++slot)
+        if (process_table[slot].state == 0) break;
+    if (slot == MAX_PROCESSES) return -1;
+
+    FosProcess process;
+    if (!fos_process_load_elf(image, size, &process)) return -1;
+    uint64_t *frame = (uint64_t *)(uintptr_t)(process.kernel_stack_top - 22u * sizeof(uint64_t));
+    memset(frame, 0, 22u * sizeof(uint64_t));
+    frame[15] = 32; /* synthetic timer vector; not consumed by iret */
+    frame[16] = 0;
+    frame[17] = process.entry;
+    frame[18] = 0x33; /* user code selector */
+    frame[19] = 0x202; /* IF=1, reserved bit */
+    frame[20] = process.user_stack;
+    frame[21] = 0x2b; /* user data selector */
+    process.saved_frame = frame;
+    process.state = 1;
+    process_table[slot] = process;
+    return (int)process.pid;
+}
+
+uint64_t *fos_process_schedule(uint64_t *frame, int force) {
+    if (!scheduler_started || !frame) return frame;
+    if (active_process && (frame[18] & 3ull) == 3ull) {
+        fp_state_save(active_process->fp_state);
+        if (active_process->state == 1) active_process->saved_frame = frame;
+    }
+
+    if (!force && active_process && active_process->state == 1 && !reschedule_requested)
+        return frame;
+    reschedule_requested = 0;
+
+    int next = find_next_runnable(current_slot);
+    if (next < 0) {
+        if (active_process && active_process->state == 1) return frame;
+
+        /* No user task remains. Return through the saved kernel continuation.
+           The current task stack is still mapped in the shared kernel half. */
+        scheduler_started = 0;
+        active_process = 0;
+        current_slot = -1;
+        (void)fos_vmm_switch_space(kernel_root);
+        fos_tss_set_rsp0(scheduler_return_stack);
+        fp_state_restore(kernel_fp_state);
+        frame[17] = (uint64_t)(uintptr_t)fos_user_exit_trampoline;
+        frame[18] = 0x08;
+        frame[19] = 0x202;
+        frame[14] = 0;
+        return frame;
+    }
+
+    if (next == current_slot) return frame;
+    FosProcess *selected = &process_table[next];
+    if (!fos_vmm_switch_space(selected->cr3)) {
+        selected->state = 2;
+        selected->exit_code = -5;
+        return fos_process_schedule(frame, 1);
+    }
+    current_slot = next;
+    active_process = selected;
+    fos_tss_set_rsp0(selected->kernel_stack_top);
+    fp_state_restore(selected->fp_state);
+    return selected->saved_frame;
+}
+
 void fos_process_syscall(uint64_t *frame) {
-    if (!frame || active_process.state != 1) return;
+    if (!frame || !active_process || active_process->state != 1) return;
     uint64_t number = frame[14];
-    uint64_t root = active_process.cr3;
+    uint64_t root = active_process->cr3;
     if (number == 0 || number == 60 || number == 231) { /* read is not yet wired; exit / exit_group */
         if (number == 0) { frame[14] = (uint64_t)-(int64_t)ENOSYS; return; }
-        active_process.exit_code = (int32_t)frame[9];
-        active_process.state = 2;
-        frame[17] = (uint64_t)(uintptr_t)fos_user_exit_trampoline;
-        frame[18] = 0x08; frame[19] = 0x202; frame[14] = 0;
+        active_process->exit_code = (int32_t)frame[9];
+        active_process->state = 2;
+        reschedule_requested = 1;
+        frame[14] = 0;
     } else if (number == 1) { /* write(fd, buf, count), stdout/stderr via debugcon */
         uint64_t fd = frame[9], address = frame[10], count = frame[11];
         if (fd != 1 && fd != 2) { frame[14] = (uint64_t)-(int64_t)EIO; return; }
@@ -233,7 +348,7 @@ void fos_process_syscall(uint64_t *frame) {
         for (uint64_t i = 0; i < count; ++i) debug_putc(buffer[i]);
         frame[14] = count;
     } else if (number == 39 || number == 186) { /* getpid / gettid */
-        frame[14] = active_process.pid;
+        frame[14] = active_process->pid;
     } else if (number == 102 || number == 104 || number == 107 || number == 108) {
         frame[14] = 0; /* single-user root identity */
     } else if (number == 228) { /* clock_gettime(CLOCK_MONOTONIC, timespec*) */
@@ -243,45 +358,74 @@ void fos_process_syscall(uint64_t *frame) {
         struct FosTimespec ts = {(int64_t)(ticks / 100), (int64_t)((ticks % 100) * 10000000ull)};
         if (!copy_user_out(root, address, &ts, sizeof(ts))) frame[14] = (uint64_t)-(int64_t)EFAULT;
         else frame[14] = 0;
-    } else if (number == 24) { /* sched_yield: one runnable process */
+    } else if (number == 24) { /* sched_yield */
         frame[14] = 0;
+        reschedule_requested = 1;
     } else {
         frame[14] = (uint64_t)-(int64_t)ENOSYS;
     }
 }
 
 void fos_process_fault(uint64_t vector, uint64_t *frame) {
-    if (!frame || active_process.state != 1 || (frame[18] & 3ull) != 3ull) return;
-    active_process.exit_code = -(int32_t)(128u + (uint32_t)vector);
-    active_process.state = 2;
-    frame[17] = (uint64_t)(uintptr_t)fos_user_exit_trampoline;
-    frame[18] = 0x08;
-    frame[19] = 0x202;
+    if (!frame || !active_process || active_process->state != 1 || (frame[18] & 3ull) != 3ull) return;
+    active_process->exit_code = -(int32_t)(128u + (uint32_t)vector);
+    active_process->state = 2;
+    reschedule_requested = 1;
+}
+
+static void reap_processes(uint64_t wanted_pid, int *wanted_status) {
+    (void)fos_vmm_switch_space(kernel_root);
+    for (unsigned i = 0; i < MAX_PROCESSES; ++i) {
+        FosProcess *p = &process_table[i];
+        if (p->state == 0) continue;
+        if (p->state != 2) continue;
+        if (p->pid == wanted_pid && wanted_status) *wanted_status = p->exit_code;
+        if (p->cr3) (void)fos_vmm_destroy_space(p->cr3);
+        if (p->kernel_stack_base) {
+            for (unsigned page = 0; page < KERNEL_STACK_PAGES; ++page)
+                fos_phys_free_page((void *)(uintptr_t)(p->kernel_stack_base + (uint64_t)page * PAGE));
+        }
+        memset(p, 0, sizeof(*p));
+    }
 }
 
 int fos_process_run_elf_bytes(const void *image, size_t size) {
-    FosProcess process;
-    if (!fos_process_load_elf(image, size, &process)) return -1;
-    uint64_t kernel_root = fos_vmm_active_root();
-    active_process = process;
-    if (!fos_vmm_switch_space(process.cr3)) {
-        (void)fos_vmm_destroy_space(process.cr3);
-        for (unsigned i = 0; i < KERNEL_STACK_PAGES; ++i)
-            fos_phys_free_page((void *)(uintptr_t)(process.kernel_stack_top - (uint64_t)(KERNEL_STACK_PAGES - i) * PAGE));
+    int pid = fos_process_spawn_elf(image, size);
+    if (pid < 0) return -1;
+
+    kernel_root = fos_vmm_active_root();
+    scheduler_return_stack = (uint64_t)(uintptr_t)fos_stack_top();
+    fp_state_mask = fos_cpu_xsave_mask();
+    fp_state_save(kernel_fp_state);
+    int first = find_next_runnable(-1);
+    if (first < 0) return -1;
+
+    current_slot = first;
+    active_process = &process_table[first];
+    scheduler_started = 1;
+    reschedule_requested = 0;
+    if (!fos_vmm_switch_space(active_process->cr3)) {
+        active_process->state = 2;
+        scheduler_started = 0;
+        reap_processes((uint64_t)pid, 0);
         return -2;
     }
-    fos_tss_set_rsp0(process.kernel_stack_top);
-    fos_user_enter(process.entry, process.user_stack);
-    fos_tss_set_rsp0((uint64_t)(uintptr_t)fos_stack_top());
-    (void)fos_vmm_switch_space(kernel_root);
-    int exit_code = active_process.exit_code;
-    (void)fos_vmm_destroy_space(process.cr3);
-    for (unsigned i = 0; i < KERNEL_STACK_PAGES; ++i)
-        fos_phys_free_page((void *)(uintptr_t)(process.kernel_stack_top - (uint64_t)(KERNEL_STACK_PAGES - i) * PAGE));
-    memset(&active_process, 0, sizeof(active_process));
-    return exit_code;
+    fos_tss_set_rsp0(active_process->kernel_stack_top);
+    fp_state_restore(active_process->fp_state);
+    fos_user_start(active_process->saved_frame);
+
+    /* The last exiting task returned here on the original kernel stack. */
+    int status = -1;
+    reap_processes((uint64_t)pid, &status);
+    active_process = 0;
+    current_slot = -1;
+    return status;
 }
 
 int fos_process_run_elf_api(const void *image, size_t size) {
     return fos_process_run_elf_bytes(image, size);
+}
+
+int fos_process_spawn_elf_api(const void *image, size_t size) {
+    return fos_process_spawn_elf(image, size);
 }

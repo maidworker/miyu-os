@@ -64,11 +64,11 @@ To regenerate `assets/runtime` from sources: `python3 tools/prepare_assets.py` (
 ## Status and limits
 
 - **Resolution.** The Fabric multiboot header asks for 800x600x32 and GRUB honours the header over `gfxpayload`. The desktop adapts to any size the bootloader returns (verified at 1280x720 with the test kernel), so a larger default needs the header changed inside the Fabric compiler.
-- **Source ownership.** `python3 tools/count_sources.py --fabric-root ../Fabric` reports 89.5% Fabric, 10.5% C in this build profile. The remaining C is boot, CPU, paging, process/interrupt entry, platform and panic code, the heap, the TrueType wrapper and `kfmt`. There is no second, all-C build of the desktop any more.
+- **Source ownership.** `python3 tools/count_sources.py --fabric-root ../Fabric` reports 87.2% Fabric, 12.8% C in this build profile. The remaining C is boot, CPU, paging, process/interrupt entry, platform and panic code, the heap, the TrueType wrapper and `kfmt`. There is no second, all-C build of the desktop any more.
 - **Speed.** Under QEMU without hardware acceleration a redraw averages about 76 ms, against 35 ms for the C renderer. Fabric numbers are all f64, and emulated floating point is slow.
-- The ring-3 loader is a single-process prototype. It has no preemptive scheduler or page reclamation; see `docs/SECURITY-STATUS.md`.
+- Ring-3 execution now has a 16-slot, PIT-preempted round-robin process set with per-process interrupt frames, address spaces, kernel stacks and x87/SSE/AVX context (XSAVE when supported). `spawn` queues static ELF64 or self-contained PIE images; `run` starts the queued set. Wait/reap syscalls, blocking, signals, shared libraries and Linux ABI compatibility are still absent; see `docs/SECURITY-STATUS.md`.
 - Networking covers PCI discovery, legacy virtio-net, Ethernet, ARP, IPv4, ICMP echo, UDP, DHCP, DNS A lookups and a single-connection TCP/HTTP client. HTTPS is not enabled and remote package catalogs fail closed. IPv6, sockets, congestion control and concurrent connections are not implemented. Network commands block the desktop until they finish.
-- The ELF loader supports trusted static ELF64 `ET_EXEC` files only; Linux binaries, dynamic executables, Homebrew bottles and Flatpak bundles are not supported. `brew` and `flatpak` manage FOS packages made of shell scripts and data files.
+- The ELF loader supports trusted static ELF64 `ET_EXEC` files and self-contained `ET_DYN` PIE images using `R_X86_64_RELATIVE` relocations. It does not support dynamically linked executables, Linux application compatibility, Homebrew bottles or Flatpak bundles. `brew` and `flatpak` manage FOS packages made of shell scripts and data files.
 - `sudo` guards against mistakes. It is not a security boundary.
 
 ## Terminal
@@ -112,8 +112,22 @@ cannot be written.
 
 ## Ring-3 process prototype
 
-The kernel now has ring-3 selectors, a DPL3 `int 0x80` gate, private lower-half page-table trees, a bounded page-frame pool, and a static ELF64 `ET_EXEC` loader. Use `run /path/to/program` for trusted static ELF64 programs. Only `exit` and `getpid` syscalls are implemented. There is not yet a preemptive scheduler, safe user-memory copy layer, or page reclamation. See `docs/SECURITY-STATUS.md` before using this prototype.
+The kernel now has ring-3 selectors, a DPL3 `int 0x80` gate, private lower-half page-table trees, a bounded page-frame pool, and a loader for static ELF64 `ET_EXEC` and self-contained PIE images. `spawn /path/to/program` queues an image; `run /path/to/program` queues that image and starts the round-robin process set. The PIT preempts user processes at 100 Hz, with per-process CR3, kernel stack, saved interrupt frame and x87/SSE/AVX state. `exit`, `exit_group`, `getpid`, `gettid`, identity queries, monotonic `clock_gettime`, `write` to debugcon and `sched_yield` are implemented. User copies validate mappings and permissions. This remains an early process foundation, not a Linux-compatible runtime: wait/reap, blocking, signals, VFS descriptors, dynamic linking, TLS and POSIX threads remain outstanding. QEMU execution is still required before relying on the privilege-transition and scheduler paths.
 
 ## HTTPS and package signing
 
 `tools/security/repo_sign.py` signs/verifies exact catalog and package bytes using Ed25519. The target currently disables remote catalog taps and updates. BearSSL is not yet linked; `tls.f` deliberately reports HTTPS unavailable instead of silently downgrading to HTTP. RDRAND is exposed through `fos_entropy_get`, but no complete DRBG/virtio-rng path exists yet.
+
+## Native platform direction
+
+FOS is intended to be an independent OS with its own kernel, userland, services,
+filesystem hierarchy, and signed package repositories. It must not borrow a host Linux
+root filesystem, libraries, chroot, container, or kernel. Linux application support, if
+added, will be implemented as an ABI inside FOS itself. See
+[`docs/NATIVE-PLATFORM-CONTRACT.md`](docs/NATIVE-PLATFORM-CONTRACT.md) for the boundary
+and the initial FPKG/1 package build format.
+
+The first `.fpk` builder, verifier, and repository index generator are host-side
+publishing tools. The running FOS package manager does **not** yet install `.fpk`
+archives or verify Ed25519 signatures on-target; the existing script/data catalog remains
+a prototype. Firefox is not supported.
