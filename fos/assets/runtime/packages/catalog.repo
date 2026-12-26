@@ -1,0 +1,145 @@
+@package hello
+version: 1.0
+kind: formula
+desc: Print a friendly greeting
+--- /usr/bin/hello
+echo "Hello from FOS"
+@package cowsay
+version: 1.0
+kind: formula
+desc: A talking cow
+--- /usr/bin/cowsay
+#!builtin
+@package tree
+version: 1.0
+kind: formula
+desc: Show directories as a tree
+--- /usr/bin/tree
+#!builtin
+@package neofetch
+version: 1.0
+kind: formula
+desc: System summary with a logo
+--- /usr/bin/neofetch
+#!builtin
+@package fortune
+version: 1.0
+kind: formula
+desc: Print a random saying
+--- /usr/share/fortune/fortunes
+Read the error message twice before changing the code.
+A backup you never restored is only a hope.
+Small commits make short nights.
+Name things for what they do.
+The bug is often in the part you were sure about.
+--- /usr/bin/fortune
+shuf -n 1 /usr/share/fortune/fortunes
+@package netdiag
+version: 1.0
+kind: formula
+desc: Check interface, gateway and DNS
+--- /usr/bin/netdiag
+ifconfig || echo "network is down"
+ping -c 2 gateway
+nslookup example.com || echo "DNS lookup failed"
+@package sysreport
+version: 1.0
+kind: formula
+desc: Print a system report
+--- /usr/bin/sysreport
+echo "== system =="
+uname -a; uptime
+echo "== memory =="
+free
+echo "== storage =="
+df
+echo "== cpu =="
+lscpu
+@package mkproject
+version: 1.0
+kind: formula
+desc: Create a project folder
+depends: tree
+--- /usr/bin/mkproject
+test_name=$1
+mkdir -p ~/projects/$test_name/src
+echo "# $test_name" > ~/projects/$test_name/README.md
+tree ~/projects/$test_name
+@package notes
+version: 1.0
+kind: formula
+desc: Keep short notes in ~/notes.txt
+--- /usr/bin/notes
+touch ~/notes.txt
+[ -n "$1" ] && echo $@ >> ~/notes.txt
+cat -n ~/notes.txt
+@package backup
+version: 1.0
+kind: formula
+desc: Copy a file or folder to ~/backup
+--- /usr/bin/backup
+mkdir -p ~/backup
+cp -r $1 ~/backup/ && echo "saved to ~/backup"
+@package system-report
+version: 1.0
+kind: flatpak
+id: org.fos.SystemReport
+desc: Full system report
+depends: sysreport
+exec: sysreport
+@package net-doctor
+version: 1.0
+kind: flatpak
+id: org.fos.NetDiag
+desc: Network check
+depends: netdiag
+exec: netdiag
+@package night-mode
+version: 1.0
+kind: flatpak
+id: org.fos.NightMode
+desc: Dark theme with a purple accent
+exec: theme dark; accent purple
+@package day-mode
+version: 1.0
+kind: flatpak
+id: org.fos.DayMode
+desc: Light theme with a blue accent
+exec: theme light; accent blue
+@package workspace
+version: 1.0
+kind: flatpak
+id: org.fos.Workspace
+desc: Open Files and System Monitor
+exec: open files; open monitor
+@package dashboard
+version: 1.0
+kind: flatpak
+id: org.fos.Dashboard
+desc: Date, calendar, uptime and memory
+exec: date; cal; uptime; free
+@package welcome
+version: 1.0
+kind: flatpak
+id: org.fos.Welcome
+desc: Getting started guide
+exec: cat /usr/share/welcome/guide.txt
+--- /usr/share/welcome/guide.txt
+Type help to see the commands and man NAME for one of them.
+brew search and flatpak search list what you can install.
+Files are kept in memory and disappear at power off.
+@package firefox
+version: none
+kind: formula
+desc: Web browser (cannot run on FOS)
+unavailable: Firefox is a Linux program. FOS has no Linux loader, processes or browser engine. Use curl for plain HTTP.
+@package git
+version: none
+kind: formula
+desc: Version control (cannot run on FOS)
+unavailable: git is a native binary and FOS cannot load native programs yet.
+@package python
+version: none
+kind: formula
+desc: Python (cannot run on FOS)
+unavailable: There is no Python interpreter for FOS. Scripts run with sh.

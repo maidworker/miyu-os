@@ -1,0 +1,6 @@
+Fabric source imported from the user's uploaded Fabric.zip.
+Git revision recorded in the uploaded archive: 06e19fe10c05b9e116753d69504922001b1d82d2
+
+The FOS-specific package sources under packages/fos/src are retained and extended
+by the adjacent FOS workspace. Generated target/ and Git metadata are intentionally
+excluded from the distributable source archive.
