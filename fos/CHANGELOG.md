@@ -65,4 +65,17 @@
 - Added RDRAND entropy retrieval when supported by CPUID.
 - Added ring-3 GDT selectors, TSS RSP0 updates, a DPL3 `int 0x80` gate, user/supervisor page mappings, cloned process address spaces, a bounded page-frame pool, and a static ELF64 loader.
 - Added `run` for trusted static ELF64 executables, with `exit` and `getpid` syscalls.
-- Added an ELF ring-3 exit test fixture. Preemptive scheduling, safe user copy, memory reclamation, and QEMU execution verification remain outstanding.
+- Added an ELF ring-3 exit test fixture. Preemptive scheduling, safe user copy, complete
+  failure-path rollback, and QEMU execution verification remain outstanding.
+
+## Userland memory lifecycle update
+
+- Added a reusable physical-page free list for the reserved process page pool, while
+  retaining an explicit contiguous-page allocator for kernel stacks.
+- Added private lower-half page-table teardown. User leaf frames and cloned page-table
+  pages are returned to their respective allocators; shared upper-half kernel mappings
+  are not reclaimed.
+- The synchronous ELF runner now switches back to the kernel address space and reclaims
+  the exited process address space and kernel stack on normal termination.
+- This does not add preemptive scheduling, multiple concurrent processes, dynamic linking,
+  POSIX threads, or Firefox compatibility. Loader failure-path rollback remains future work.

@@ -20,6 +20,8 @@ static uint8_t *bump, *bump_end;
 static void *stack_top, *heap_base;
 static uint64_t heap_bytes;
 static uint8_t *page_pool_cursor, *page_pool_end;
+static void *page_free_head;
+static uint64_t page_pool_free_count;
 #define PROCESS_PAGE_POOL_BYTES (8ull << 20)
 static void (*payload_entry)(const FosApi *);
 static int ready;
@@ -168,6 +170,8 @@ double fos_boot_init(double info_value) {
     payload_load(fos_module_find(PAYLOAD_MODULE));
     bump = (uint8_t *)(((uintptr_t)bump + 4095) & ~(uintptr_t)4095);
     page_pool_cursor = page_pool_end = 0;
+    page_free_head = 0;
+    page_pool_free_count = 0;
     if ((uint64_t)(bump_end - bump) > PROCESS_PAGE_POOL_BYTES + (4ull << 20)) {
         page_pool_cursor = (uint8_t *)(((uintptr_t)bump_end - PROCESS_PAGE_POOL_BYTES) & ~(uintptr_t)4095);
         page_pool_end = bump_end;
@@ -197,14 +201,39 @@ const FosModule *fos_module_find(const char *name) {
     return 0;
 }
 
-void *fos_phys_alloc_page(void) {
-    if (!page_pool_cursor || page_pool_cursor + 4096 > page_pool_end) return 0;
-    void *page = page_pool_cursor;
-    page_pool_cursor += 4096;
-    memset(page, 0, 4096);
-    return page;
+void *fos_phys_alloc_pages(size_t count) {
+    if (!count || !page_pool_cursor || count > (size_t)((page_pool_end - page_pool_cursor) / 4096)) return 0;
+    void *pages = page_pool_cursor;
+    page_pool_cursor += count * 4096;
+    memset(pages, 0, count * 4096);
+    return pages;
 }
+
+void *fos_phys_alloc_page(void) {
+    void *page;
+    if (page_free_head) {
+        page = page_free_head;
+        page_free_head = *(void **)page;
+        if (page_pool_free_count) --page_pool_free_count;
+        memset(page, 0, 4096);
+        return page;
+    }
+    return fos_phys_alloc_pages(1);
+}
+
+void fos_phys_free_page(void *page) {
+    if (!page || !page_pool_cursor || !page_pool_end) return;
+    uintptr_t address = (uintptr_t)page;
+    if ((address & 4095u) || address < (uintptr_t)(((uintptr_t)page_pool_end - PROCESS_PAGE_POOL_BYTES) & ~(uintptr_t)4095u) ||
+        address >= (uintptr_t)page_pool_cursor) return;
+    for (void *free_page = page_free_head; free_page; free_page = *(void **)free_page)
+        if (free_page == page) return;
+    *(void **)page = page_free_head;
+    page_free_head = page;
+    ++page_pool_free_count;
+}
+
 uint64_t fos_phys_pages_free(void) {
-    if (!page_pool_cursor || !page_pool_end) return 0;
-    return (uint64_t)(page_pool_end - page_pool_cursor) / 4096;
+    if (!page_pool_cursor || !page_pool_end) return page_pool_free_count;
+    return (uint64_t)(page_pool_end - page_pool_cursor) / 4096 + page_pool_free_count;
 }

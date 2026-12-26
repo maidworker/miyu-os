@@ -10,13 +10,16 @@ static unsigned maps;
 static uint64_t map_flags[64];
 static uint64_t map_va[64], map_pa[64];
 
-void *fos_phys_alloc_page(void) {
-    if (page_at + 4096 > sizeof pages) return NULL;
+void *fos_phys_alloc_pages(size_t count) {
+    if (!count || page_at + count * 4096 > sizeof pages) return NULL;
     void *p = pages + page_at;
-    page_at += 4096;
-    memset(p, 0, 4096);
+    page_at += count * 4096;
+    memset(p, 0, count * 4096);
     return p;
 }
+void *fos_phys_alloc_page(void) { return fos_phys_alloc_pages(1); }
+void fos_phys_free_page(void *page) { (void)page; }
+int fos_vmm_destroy_space(uint64_t root) { return root != 0; }
 uint64_t fos_vmm_create_space(void) { return 0x2000; }
 int fos_vmm_map_in(uint64_t root, uint64_t va, uint64_t pa, uint64_t flags) {
     if (root != 0x2000 || (va & 4095) || (pa & 4095) || maps >= 64) return 0;

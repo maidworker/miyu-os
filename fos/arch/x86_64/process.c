@@ -196,11 +196,9 @@ int fos_process_load_elf(const void *image, size_t size, FosProcess *out) {
 
     for (unsigned i = 0; i < USER_STACK_PAGES; ++i)
         if (!map_zeroed(root, USER_STACK_BASE + (uint64_t)i * PAGE, USER | WRITE | NX)) return 0;
-    uint8_t *kernel_stack = (uint8_t *)fos_phys_alloc_page();
+    uint8_t *kernel_stack = (uint8_t *)fos_phys_alloc_pages(KERNEL_STACK_PAGES);
     if (!kernel_stack) return 0;
     uint64_t kernel_base = (uint64_t)(uintptr_t)kernel_stack;
-    for (unsigned i = 1; i < KERNEL_STACK_PAGES; ++i)
-        if ((uint64_t)(uintptr_t)fos_phys_alloc_page() != kernel_base + (uint64_t)i * PAGE) return 0;
 
     memset(out, 0, sizeof(*out));
     out->cr3 = root;
@@ -266,12 +264,22 @@ int fos_process_run_elf_bytes(const void *image, size_t size) {
     if (!fos_process_load_elf(image, size, &process)) return -1;
     uint64_t kernel_root = fos_vmm_active_root();
     active_process = process;
-    if (!fos_vmm_switch_space(process.cr3)) return -2;
+    if (!fos_vmm_switch_space(process.cr3)) {
+        (void)fos_vmm_destroy_space(process.cr3);
+        for (unsigned i = 0; i < KERNEL_STACK_PAGES; ++i)
+            fos_phys_free_page((void *)(uintptr_t)(process.kernel_stack_top - (uint64_t)(KERNEL_STACK_PAGES - i) * PAGE));
+        return -2;
+    }
     fos_tss_set_rsp0(process.kernel_stack_top);
     fos_user_enter(process.entry, process.user_stack);
     fos_tss_set_rsp0((uint64_t)(uintptr_t)fos_stack_top());
-    fos_vmm_switch_space(kernel_root);
-    return active_process.exit_code;
+    (void)fos_vmm_switch_space(kernel_root);
+    int exit_code = active_process.exit_code;
+    (void)fos_vmm_destroy_space(process.cr3);
+    for (unsigned i = 0; i < KERNEL_STACK_PAGES; ++i)
+        fos_phys_free_page((void *)(uintptr_t)(process.kernel_stack_top - (uint64_t)(KERNEL_STACK_PAGES - i) * PAGE));
+    memset(&active_process, 0, sizeof(active_process));
+    return exit_code;
 }
 
 int fos_process_run_elf_api(const void *image, size_t size) {

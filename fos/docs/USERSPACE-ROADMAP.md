@@ -21,9 +21,13 @@ it has isolation, lifecycle handling, and runtime tests.
 
 ### Scheduler and process model
 - Preemptive multi-process scheduling, per-task saved interrupt frames, run queues,
-  priorities, blocking/wakeup, wait/reap, signals, process groups, fork/exec semantics,
-  and page/frame reclamation.
+  priorities, blocking/wakeup, wait/reap, signals, and process groups/fork/exec semantics.
 - The current loader runs one user process synchronously. It is not a process scheduler.
+- A reusable physical-page free list and private address-space teardown now reclaim user
+  leaf frames, cloned lower-half page tables, and the process kernel stack after a normally
+  exited synchronous process. Shared upper-half kernel mappings are not freed.
+- ELF load failures can still leak allocations; rollback for partially constructed address
+  spaces is outstanding.
 - The current `sched_yield` implementation is only a compatibility no-op because there
   is only one runnable task.
 

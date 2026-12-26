@@ -12,6 +12,8 @@ void *fos_stack_top(void);
 void *fos_heap_base(void);
 uint64_t fos_heap_bytes(void);
 void *fos_phys_alloc_page(void);
+void *fos_phys_alloc_pages(size_t count);
+void fos_phys_free_page(void *page);
 uint64_t fos_phys_pages_free(void);
 void (*fos_payload_entry(void))(const FosApi *);
 double fos_boot_init(double info);
@@ -37,6 +39,7 @@ int fos_vmm_map_in(uint64_t root, uint64_t va, uint64_t pa, uint64_t flags);
 uint64_t fos_vmm_user_translate(uint64_t root, uint64_t va, int write_access);
 uint64_t fos_vmm_active_root(void);
 int fos_vmm_switch_space(uint64_t root);
+int fos_vmm_destroy_space(uint64_t root);
 
 void fos_panic(uint64_t vector, uint64_t *frame);
 void fos_run_on_stack(void (*fn)(void), void *top);

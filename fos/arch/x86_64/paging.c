@@ -1,5 +1,6 @@
 #include <stdint.h>
 #include <stddef.h>
+#include "boot.h"
 
 #define PAGE_SIZE 4096ull
 #define PAGE_MASK 0x000ffffffffff000ull
@@ -10,6 +11,8 @@
 
 static uint64_t table_pool[TABLE_POOL_COUNT][512] __attribute__((aligned(4096)));
 static uint32_t table_pool_used;
+static uint16_t table_pool_free[TABLE_POOL_COUNT];
+static uint32_t table_pool_free_count;
 static uint64_t *active_pml4;
 
 static inline uint64_t read_cr3(void) {
@@ -23,10 +26,27 @@ static inline void invalidate(uint64_t address) {
 }
 
 static uint64_t *allocate_table(void) {
-    if (table_pool_used >= TABLE_POOL_COUNT) return 0;
-    uint64_t *table = table_pool[table_pool_used++];
+    uint32_t index;
+    if (table_pool_free_count) index = table_pool_free[--table_pool_free_count];
+    else {
+        if (table_pool_used >= TABLE_POOL_COUNT) return 0;
+        index = table_pool_used++;
+    }
+    uint64_t *table = table_pool[index];
     for (unsigned i = 0; i < 512; ++i) table[i] = 0;
     return table;
+}
+
+static void release_table(uint64_t *table) {
+    uintptr_t base = (uintptr_t)&table_pool[0][0];
+    uintptr_t address = (uintptr_t)table;
+    uintptr_t bytes = sizeof(table_pool);
+    if (address < base || address >= base + bytes || ((address - base) % PAGE_SIZE) != 0 ||
+        table_pool_free_count >= TABLE_POOL_COUNT) return;
+    uint32_t index = (uint32_t)((address - base) / PAGE_SIZE);
+    for (uint32_t i = 0; i < table_pool_free_count; ++i)
+        if (table_pool_free[i] == index) return;
+    table_pool_free[table_pool_free_count++] = (uint16_t)index;
 }
 
 static uint64_t *next_table(uint64_t *parent, unsigned index, int split_huge, int user) {
@@ -57,6 +77,7 @@ double fos_vmm_init(void) {
     if (!cr3 || (cr3 & (PAGE_SIZE - 1u))) return 0.0;
     active_pml4 = (uint64_t *)(uintptr_t)(cr3 & PAGE_MASK);
     table_pool_used = 0;
+    table_pool_free_count = 0;
     return 1.0;
 }
 
@@ -138,6 +159,42 @@ int fos_vmm_switch_space(uint64_t root_address) {
     if (!root_address || (root_address & (PAGE_SIZE - 1u))) return 0;
     active_pml4 = (uint64_t *)(uintptr_t)root_address;
     __asm__ volatile("mov %0, %%cr3" :: "r"(root_address) : "memory");
+    return 1;
+}
+
+static void destroy_user_subtree(uint64_t *table, unsigned level) {
+    if (!table) return;
+    for (unsigned i = 0; i < 512; ++i) {
+        uint64_t entry = table[i];
+        if (!(entry & PRESENT)) continue;
+        if (level == 1) {
+            if ((entry & 4ull) && !(entry & HUGE))
+                fos_phys_free_page((void *)(uintptr_t)(entry & PAGE_MASK));
+            continue;
+        }
+        if (!(entry & HUGE)) {
+            uint64_t *child = (uint64_t *)(uintptr_t)(entry & PAGE_MASK);
+            destroy_user_subtree(child, level - 1);
+            release_table(child);
+        }
+    }
+}
+
+int fos_vmm_destroy_space(uint64_t root_address) {
+    if (!root_address || (root_address & (PAGE_SIZE - 1u)) ||
+        root_address == (uint64_t)(uintptr_t)active_pml4) return 0;
+    uint64_t *root = (uint64_t *)(uintptr_t)root_address;
+    /* Lower-half page-table trees are private clones; upper-half kernel mappings
+       are shared and intentionally left untouched. */
+    for (unsigned i = 0; i < 256; ++i) {
+        uint64_t entry = root[i];
+        if (!(entry & PRESENT) || (entry & HUGE)) continue;
+        uint64_t *child = (uint64_t *)(uintptr_t)(entry & PAGE_MASK);
+        destroy_user_subtree(child, 3);
+        release_table(child);
+        root[i] = 0;
+    }
+    release_table(root);
     return 1;
 }
 
